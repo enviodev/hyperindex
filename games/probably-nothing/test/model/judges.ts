@@ -87,6 +87,10 @@ const linesOf = ({ lines }: Recording) => lines.map((line) => ({ ...line, to: Ma
 const isAround = (values: Float32Array, picture: number): boolean => values[picture] === 1 || values[picture - 1] === 1 || values[picture + 1] === 1;
 /** Whether the ride itself has taken hold of the view or the hands then: a fall, a visit, a board or a page before the eyes. */
 const happens = ({ channels }: Recording, picture: number): boolean => isAround(channels.happens, picture) || isAround(channels.falls, picture);
+/** Seconds after a touch in which what a job says is the answer to it. */
+const ANSWERS_WITHIN = 2.5;
+/** Whether somebody had hold of something then, or had only just let go of it. */
+const isHeldAt = (recording: Recording, second: number): boolean => recording.channels.isHeld.subarray(pictureAt(recording, second - ANSWERS_WITHIN), pictureAt(recording, second) + 1).includes(1);
 /** Seconds in which a view that a hand has just moved may still come to rest. */
 const COMES_TO_REST = 1;
 
@@ -123,6 +127,21 @@ export const JUDGES = define({
       });
     },
   },
+  "looks-ahead": {
+    says: "The view looks away from the line while the wagon rolls, and nobody has turned it",
+    limit: 0.4,
+    unit: "s",
+    because: "Whoever is driven backwards feels sick, and sees nothing of what comes. 75 degrees to a side is a scene that one rides past.",
+    counts: ({ pictures }) => pictures,
+    judge: (recording) => {
+      const { aside, speed, second, isDown, pointed } = recording.channels;
+      let since = 0;
+      return runs(recording, 0.4, "view", (picture) => {
+        if (!(aside[picture]! > 75) || Math.abs(speed[picture]!) < 0.3 || isDown[picture] === 1 || pointed[picture]! > 1e-4 || happens(recording, picture)) since = picture;
+        return second[picture]! - second[since]!;
+      });
+    },
+  },
   "story-unbroken": {
     says: "A line of the story is cut off",
     limit: BREATH_AT_ITS_END,
@@ -138,11 +157,15 @@ export const JUDGES = define({
     says: "Somebody speaks up unasked though it has only just gone quiet",
     limit: 3.5,
     unit: "s",
-    because: "A story needs somewhere to sink in, and src/story/talk.ts rests for as long.",
+    because: "A story needs somewhere to sink in, and src/story/talk.ts rests for as long. A job may go on after 1.5 s of its own words, and answers at once whoever has just touched something.",
     counts: ({ lines }) => lines.length,
     judge: (recording) => linesOf(recording).flatMap(({ kind, piece, text, from }, i, lines) => {
       const before = lines[i - 1];
-      return before && kind === "story" && before.piece !== piece && from - before.to < 3.5 - 1 / A_SECOND ? [faultAt(recording, pictureAt(recording, from), text, from - before.to)] : [];
+      // On a visit they talk to each other.
+      if (!before || kind === "remark" || before.piece === piece || happens(recording, pictureAt(recording, from))) return [];
+      const isAnswer = kind === "other" && (recording.touched.some(({ second }) => second <= from && from - second < ANSWERS_WITHIN) || isHeldAt(recording, from));
+      const rest = kind === "other" && before.kind === "other" ? 1.5 : 3.5;
+      return !isAnswer && from - before.to < rest - 1 / A_SECOND ? [faultAt(recording, pictureAt(recording, from), text, from - before.to)] : [];
     }),
   },
   "one-voice": {

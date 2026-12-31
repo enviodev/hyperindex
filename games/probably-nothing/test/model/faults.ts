@@ -23,7 +23,7 @@ export function flawless(pictures = 900): Recording {
   const none = flat(() => 0), nothing = flat(() => -1);
   return {
     ride: "nowhere", player: "does it", screen: "computer", isStill: false, isByKeys: false, seed: 1, pictures, isOver: true,
-    channels: { second: flat((picture) => picture / A_SECOND), z: flat((picture) => -picture / 10), speed: flat(() => 3), hall: none, yaw: none, pitch: none, fov: flat(() => 62), isDown: none, pointed: none, step: nothing, line: nothing, lit: none, isHeld: none, wavers: none, brakes: flat(() => 1), falls: none, happens: none },
+    channels: { second: flat((picture) => picture / A_SECOND), z: flat((picture) => -picture / 10), speed: flat(() => 3), hall: none, yaw: none, pitch: none, aside: none, fov: flat(() => 62), isDown: none, pointed: none, step: nothing, line: nothing, lit: none, isHeld: none, wavers: none, brakes: flat(() => 1), falls: none, happens: none },
     steps: [], jobs: [], longestStand: { seconds: 0, at: null }, glows: [], lines: [], sounds: [], touched: [], moved: [], missed: [], tellings: null, costs: { drawCalls: 0, triangles: 0 }, left: [],
     hashes: { place: "", view: "", lines: "", sounds: "", lights: "", all: "" },
   };
@@ -138,6 +138,11 @@ export const TRIALS: Record<JudgeId, Trials> = {
     justOver: { name: "7.2 degrees a second up", change: channel("pitch", (picture) => Math.min(20, picture * (7.2 / A_SECOND))) },
     harmless: { name: "21 degrees a second to a side, which is allowed", change: channel("yaw", (picture) => Math.min(60, picture * (21 / A_SECOND))) },
   },
+  "looks-ahead": {
+    gross: { name: "looks back for as long as it rolls", put: (_, ride) => afterEach(ride, () => void ((ride as unknown as { view: { look: { yaw: number } } }).view.look.yaw = Math.PI)) },
+    justOver: { name: "80 degrees to a side for 0.48 s", change: channel("aside", (picture) => (picture >= 100 && picture < 115 ? 80 : 0)) },
+    harmless: { name: "80 degrees to a side for 0.32 s, and 70 for as long as it likes", change: channel("aside", (picture) => (picture >= 100 && picture < 110 ? 80 : 70)) },
+  },
   "story-unbroken": {
     gross: {
       name: "silence in the middle of a line",
@@ -156,8 +161,8 @@ export const TRIALS: Record<JudgeId, Trials> = {
         if (seconds > 2 && seconds < 2 + 1.5 / A_SECOND) for (const said of [SAID, ["gm9", "So, was it nothing?"]] as Line[]) inside(ride).told.say([said], false);
       }),
     },
-    justOver: { name: "2.9 s after a line", change: lines({}, { piece: 1, from: 8 + 2.9 }) },
-    harmless: { name: "a second line of the same piece at once, and the next piece 3.6 s later", change: lines({}, { from: 8.2, seconds: 2 }, { piece: 1, from: 13.8 }) },
+    justOver: { name: "a job, 2.9 s after a line of the story", change: lines({}, { piece: 1, kind: "other", from: 8 + 2.9 }) },
+    harmless: { name: "a second line of the same piece at once, the next piece 3.6 s later, and a job that goes on after 1.6 s", change: lines({}, { from: 8.2, seconds: 2 }, { piece: 1, kind: "other", from: 13.8, seconds: 2 }, { piece: 2, kind: "other", from: 17.4 }) },
   },
   "one-voice": {
     gross: { name: "two at once", put: ({ services: { voices } }, ride) => afterEach(ride, (seconds) => void (seconds > 3 && seconds < 3 + 2.5 / A_SECOND && voices.say(SAID, 1))) },

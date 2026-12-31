@@ -17,6 +17,8 @@ export const CHANNELS = [
   "second", "z", "speed", "hall",
   /** Of the eyes, in the world, so that a bend of the line turns them too. */
   "yaw", "pitch", "fov",
+  /** How far the eyes are turned away from where the line goes. */
+  "aside",
   /** 1 while the finger or the mouse is down, and what the pointer has gone since the last picture, in halves of the picture. */
   "isDown", "pointed",
   /** Which of `steps` is asked for and which of `lines` is being said, or -1. */
@@ -148,6 +150,7 @@ interface RideInside {
   brakes: ReadonlyMap<string, number>;
   isHolding: boolean;
   isStuck: boolean;
+  view: { look: { yaw: number } };
   told: { say: (lines: Line[], isAboutThing: boolean) => void; waiting: readonly (RideLines & { kind: string })[] };
   people: { group: THREE.Group };
   temptations: readonly { isFalling: boolean }[];
@@ -546,7 +549,7 @@ export async function recordRide(world: World, { ride: id, player, screen, isSti
     const isSaying = talk.line !== null;
     const now: Record<Channel, number> = {
       second, z: ride.z, speed: ride.speed, hall: ride.hallIndex,
-      yaw: eyes.y * DEGREES, pitch: eyes.x * DEGREES, fov: gfx.camera.fov,
+      yaw: eyes.y * DEGREES, pitch: eyes.x * DEGREES, fov: gfx.camera.fov, aside: Math.abs(THREE.MathUtils.euclideanModulo(inside.view.look.yaw * DEGREES + 180, 360) - 180),
       isDown: Number(input.held.has("press")), pointed: Math.hypot(input.finger.x - pointerWas.x, input.finger.y - pointerWas.y),
       step: step ? steps.length - 1 : -1, line: isSaying ? lines.length - 1 : -1,
       lit: ride.hands.breathing.length, isHeld: Number(ride.hands.held !== null),

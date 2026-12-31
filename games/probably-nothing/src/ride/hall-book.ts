@@ -83,7 +83,7 @@ export interface NewThing extends Pick<Entry, "hall" | "side" | "into" | "x" | "
   isLight?: true;
   /** The print that hangs there already is a part of it. */
   withPrint?: true;
-  /** Where the wagon is when it begins, in halls from the start. */
+  /** Where the wagon may be when it begins, in halls from the start: at the first moment there at which nobody speaks and all of it will be seen. On a phone that is hardly longer than a moment. */
   begins?: Span;
 }
 
@@ -129,7 +129,7 @@ export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
     // Over one of them.
     { ...snail(2, -1, 2.1, 3.24), what: "the snail with a plaster" },
     // It takes 4 s, for on an upright phone the hole is in the picture no longer than that.
-    { what: "something large goes past the sun", hall: 3, side: -1, into: [8.3, 9.6], x: [OUTSIDE, 3.6], y: [1.7, 3.2], needs: "spot", asks: true, isLight: true, begins: [2.29, 2.37] },
+    { what: "something large goes past the sun", hall: 3, side: -1, into: [8.3, 9.6], x: [OUTSIDE, 3.6], y: [1.7, 3.2], needs: "spot", asks: true, isLight: true, begins: [2.3, 2.5] },
   ],
   halt: [card(2, 1, 3, 3.2)],
   weekend: [snail(2, -1, 4.8, 3.13)],

@@ -6,5 +6,5 @@ const { MODEL = "check" } = process.env;
 if (!(MODEL in files)) throw new Error(`MODEL=${MODEL} means nothing here. It is one of: ${Object.keys(files).join(", ")}.`);
 
 export default defineConfig({
-  test: { root: new URL("../..", import.meta.url).pathname, include: [`test/model/${files[MODEL as keyof typeof files]}`], testTimeout: MODEL === "check" ? 300_000 : 1_200_000, hookTimeout: 60_000 },
+  test: { root: new URL("../..", import.meta.url).pathname, include: [`test/model/${files[MODEL as keyof typeof files]}`], testTimeout: MODEL === "check" ? 300_000 : 1_200_000, hookTimeout: 60_000, globalSetup: MODEL === "check" ? ["test/model/not-too-slow.ts"] : [] },
 });

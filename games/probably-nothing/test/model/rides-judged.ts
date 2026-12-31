@@ -32,10 +32,15 @@ function neverEnds(name: PlayingId, { ride, isOver, pictures, jobs, longestStand
   ];
 }
 
+interface Known {
+  times: number;
+  worst: number;
+}
 /** How much there was to judge, and what was wrong on the day that this was written and somebody has to mend yet. */
 interface Judged {
   counts: Partial<Record<JudgeId, number>>;
-  known: Partial<Record<JudgeId, { faults: number; worst: number }>>;
+  /** By where it was and what: `hall 3: the wagon`. */
+  known: Partial<Record<JudgeId, Record<string, Known>>>;
 }
 type Written = Partial<Record<string, Partial<Record<PlayingId, Judged>>>>;
 const FILE = new URL("./judged.json", import.meta.url);
@@ -45,11 +50,14 @@ const STILL_THERE = { things: 0.98, pictures: 0.75 };
 const JUDGE_PICTURES = new Set<JudgeId>(["no-jolt", "no-lurch", "always-something", "less-motion"]);
 /** A known fault isn't worse for a hundredth. */
 const NO_WORSE = 1.02;
-/** Whoever tries everything does other things after any change, and finds one fault more or less by chance. */
+/** Whoever tries everything does other things after any change, and finds one fault more or less by chance, somewhere else. */
 const isByChance = (name: PlayingId): boolean => PLAYINGS[name].player === "tries everything";
+/** Here nothing is by chance: each of these takes a part of the story or of the game away from somebody. */
+const NEVER_BY_CHANCE = new Set<JudgeId>(["story-unbroken", "always-something", "payoff", "covered", "looks-ahead"]);
 /** Judges for which less is worse. */
 const LESS_IS_WORSE = new Set<JudgeId>(["quiet", "covered"]);
 
+const placeOf = ({ hall, thing }: Fault): string => `hall ${hall}: ${thing}`;
 function judge(recording: Recording, isFirst: boolean): { now: Judged; faults: Record<string, Fault[]> } {
   const now: Judged = { counts: {}, known: {} };
   const faults: Record<string, Fault[]> = {};
@@ -63,8 +71,12 @@ function judge(recording: Recording, isFirst: boolean): { now: Judged; faults: R
     const found = judge(recording);
     if (found.length === 0) continue;
     faults[id] = found;
-    const numbers = found.map(({ number }) => number);
-    now.known[id] = { faults: found.length, worst: LESS_IS_WORSE.has(id) ? Math.min(...numbers) : Math.max(...numbers) };
+    const known: Record<string, Known> = {};
+    for (const fault of found) {
+      const before = known[placeOf(fault)];
+      known[placeOf(fault)] = { times: (before?.times ?? 0) + 1, worst: before ? (LESS_IS_WORSE.has(id) ? Math.min : Math.max)(before.worst, fault.number) : fault.number };
+    }
+    now.known[id] = known;
   }
   return { now, faults };
 }
@@ -72,14 +84,19 @@ function worse(name: PlayingId, before: Judged | undefined, { now, faults }: Ret
   return JUDGE_IDS.flatMap((id) => {
     const [had, has] = [before?.counts[id] ?? 0, now.counts[id] ?? 0];
     const skipped = has < had * STILL_THERE[JUDGE_PICTURES.has(id) || isByChance(name) ? "pictures" : "things"] && !(HOW === "quick" && id === "covered") ? [`${id}: there were ${had} things to judge, and now there are ${has}`] : [];
-    const found = now.known[id];
-    if (!found) return skipped;
-    const known = (HOW === "all" ? null : before?.known[id]) ?? { faults: 0, worst: LESS_IS_WORSE.has(id) ? Infinity : 0 };
-    const isWorse = LESS_IS_WORSE.has(id) ? found.worst * NO_WORSE < known.worst : found.worst > known.worst * NO_WORSE;
-    if (isByChance(name) && HOW !== "all" ? found.faults <= known.faults + 1 : found.faults <= known.faults && !isWorse) return skipped;
+    const found = Object.entries(now.known[id] ?? {});
+    const known = (HOW === "all" ? null : before?.known[id]) ?? {};
+    const timesOf = (all: readonly Known[]) => all.reduce((sum, { times }) => sum + times, 0);
+    if (isByChance(name) && HOW !== "all" && !NEVER_BY_CHANCE.has(id) && timesOf(found.map(([, one]) => one)) <= timesOf(Object.values(known)) + 1) return skipped;
+    const isNew = ([place, { times, worst }]: [string, Known]): boolean => {
+      const was = known[place];
+      return !was || times > was.times || (LESS_IS_WORSE.has(id) ? worst * NO_WORSE < was.worst : worst > was.worst * NO_WORSE);
+    };
+    const anew = new Set(found.filter(isNew).map(([place]) => place));
+    if (anew.size === 0) return skipped;
     const { says, limit, unit } = JUDGES[id];
-    const all = faults[id]!.map(({ hall, second, thing, number }) => `  hall ${hall}, second ${second}: ${thing}, ${number}`);
-    return [...skipped, [`${id}: ${says} (${limit} ${unit}). ${found.faults} times, and ${known.faults} were known:`, ...all].join("\n")];
+    const all = faults[id]!.filter((fault) => anew.has(placeOf(fault))).map(({ hall, second, thing, number }) => `  hall ${hall}, second ${second}: ${thing}, ${number}`);
+    return [...skipped, [`${id}: ${says} (${limit} ${unit}). New, or worse than it was:`, ...all].join("\n")];
   });
 }
 

@@ -274,9 +274,10 @@
       "scene 1": {
         "computer": {"shares":{"hall":0.615,"scene":0.069,"ducks":0.019,"wagon":0.136,"card":0.056,"things":0.085,"outside":0.02},"scenes":{"right":{"x":0.629,"y":0.471,"high":0.469}}},
         "places": {"right":{"x":1.98,"y":0,"into":6.4,"turn":-0.1}},
-        "colors": {"wall":[[0.88,0.004,-0.008],[0.685,0,-0.067],[0.783,0.062,0.001]],"floor":[[0.821,-0.002,-0.019],[0.909,0.001,0],[0.689,-0.003,-0.077]],"scene":[[0.963,0.006,0.029],[0.877,0.031,0.084],[0.675,0.108,0.079]]},
+        "colors": {"wall":[[0.876,0.005,-0.007],[0.685,0,-0.067],[0.783,0.062,0.001]],"floor":[[0.821,-0.002,-0.019],[0.891,0.003,0.03],[0.683,0.066,0.116]],"scene":[[0.963,0.006,0.029],[0.877,0.031,0.084],[0.675,0.108,0.079]]},
         "light": {"sum":0.31,"color":[0.803,0.069,0.12],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.408,"scene":0.134,"ducks":0.033,"wagon":0.308,"card":0.116,"things":0,"outside":0},"scenes":{"right":{"x":0.556,"y":0.484,"high":0.338}}}
+        "phone": {"shares":{"hall":0.408,"scene":0.134,"ducks":0.033,"wagon":0.308,"card":0.116,"things":0,"outside":0},"scenes":{"right":{"x":0.556,"y":0.484,"high":0.338}}},
+        "changed": {"because":["No snowdrift lies on the feet of a scene any more, so more of the floor is free"],"first":{"computer":{"shares":{"hall":0.615,"scene":0.069,"ducks":0.019,"wagon":0.136,"card":0.056,"things":0.085,"outside":0.02},"scenes":{"right":{"x":0.629,"y":0.471,"high":0.469}}},"places":{"right":{"x":1.98,"y":0,"into":6.4,"turn":-0.1}},"colors":{"wall":[[0.88,0.004,-0.008],[0.685,0,-0.067],[0.783,0.062,0.001]],"floor":[[0.821,-0.002,-0.019],[0.909,0.001,0],[0.689,-0.003,-0.077]],"scene":[[0.963,0.006,0.029],[0.877,0.031,0.084],[0.675,0.108,0.079]]},"light":{"sum":0.31,"color":[0.803,0.069,0.12],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.408,"scene":0.134,"ducks":0.033,"wagon":0.308,"card":0.116,"things":0,"outside":0},"scenes":{"right":{"x":0.556,"y":0.484,"high":0.338}}}}}
       },
       "scene 2": {
         "computer": {"shares":{"hall":0.611,"scene":0.048,"ducks":0.033,"wagon":0.134,"card":0.056,"things":0.1,"outside":0.019},"scenes":{"right":{"x":0.677,"y":0.528,"high":0.339}}},
