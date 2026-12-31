@@ -5,7 +5,7 @@ import { LOOK_LIMITS } from "./look-limits.ts";
 import { inkOf } from "./measure.ts";
 
 /** What stood in the brightest beams, and how many halls from the start that is seen. */
-const IN_A_BEAM = { kitties: { "Next year's plan": 5.1 }, genesis: { "Page one": 2.4 }, letters: { "To somebody": 1.45 }, merge: { "Did it work?": 2.1 } };
+const IN_A_BEAM = { kitties: { "Next year's plan": 5.1 }, genesis: { "Page one": 2.4 }, letters: { "To somebody": 5.3 }, merge: { "Did it work?": 6.35 } };
 const LEAST = LOOK_LIMITS.inkInSun;
 /** Seconds until the curtain is up. */
 const OPENS = 3;

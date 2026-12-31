@@ -69,6 +69,10 @@ export interface LookProbe {
   takeTorch(): void;
   /** What is under a pointer there, and how the light and the eye do on it. Null for nothing, and for leaves, which are full of holes. */
   light(at: Spot): LightAt | null;
+  /** Metres straight ahead to what was really drawn at each place, -1 to 1 on both axes, y up. Null where nobody knows. */
+  drawnMetres(places: readonly Spot[]): (number | null)[];
+  /** Where the eye is in the world, which way it looks, and how high its picture is in degrees. */
+  eye(): { at: number[]; ahead: number[]; high: number };
   /** Waits until the graphics card is done, as a real one is before the next picture. */
   finishDrawing(): void;
 }
@@ -276,6 +280,13 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       const place = placeNow();
       if (place instanceof Cabin) place.torchHeld = true;
     },
+    drawnMetres: (places) => places.map(({ x, y }) => {
+      const { camera } = gfx;
+      ray.setFromCamera(new THREE.Vector2(x, y), camera);
+      const along = gfx.metresAlong(ray.ray);
+      return along && along * ray.ray.direction.dot(camera.getWorldDirection(new THREE.Vector3()));
+    }),
+    eye: () => ({ at: gfx.camera.position.toArray(), ahead: gfx.camera.getWorldDirection(new THREE.Vector3()).toArray(), high: gfx.camera.fov }),
     finishDrawing: () => services.gfx.renderer.getContext().finish(),
     sunlit,
     halls: () => rideNow().tunnel.halls.length,
