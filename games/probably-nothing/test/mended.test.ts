@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import type { CardId } from "../src/collapse/cards.ts";
 import { CARDS } from "../src/collapse/cards.ts";
 import { mendedHalls } from "../src/collapse/mended.ts";
+import { sightSides } from "../src/ride/sights/index.ts";
 import { type RideId, RIDES } from "../src/together/rides.ts";
 import type { HallPlan } from "../src/world/hall-plan.ts";
 import { plansOf } from "./shared/plans.ts";
@@ -12,7 +13,8 @@ import { nameOfPrint } from "./shared/prints.ts";
 const FELL_AT = { cats: "kitties 5", yams: "defi 7", twins: "merge 3", doorman: "letters 3", robot: "head 6", snooze: "locks 1" } as const satisfies Partial<Record<CardId, `${RideId} ${number}`>>;
 const FELL = Object.keys(FELL_AT) as (keyof typeof FELL_AT)[];
 
-const plasters = ({ placed }: HallPlan) => placed.filter(({ extra }) => /plaster/i.test(nameOfPrint(extra) ?? "")).map(({ matrix }) => Math.hypot(matrix.elements[0]!, matrix.elements[1]!, matrix.elements[2]!));
+const plastersOf = ({ placed }: HallPlan) => placed.filter(({ extra }) => /plaster/i.test(nameOfPrint(extra) ?? ""));
+const plasters = (plan: HallPlan) => plastersOf(plan).map(({ matrix }) => Math.hypot(matrix.elements[0]!, matrix.elements[1]!, matrix.elements[2]!));
 /** Longer than any that is there for wear. */
 const isEnormous = (metres: number): boolean => metres > 0.8;
 
@@ -27,6 +29,17 @@ test("every one of the 64 sets of things that fell down mends exactly its own ha
   });
   const changed = Object.values(FELL_AT).filter((hall) => JSON.stringify(mended.get(hall)!.rest) !== JSON.stringify(whole.get(hall)!.rest));
   expect({ wrong, changed }).toEqual({ wrong: [], changed: [] });
+});
+
+test("it is on the side of the scene before it, for there the picture of an upright phone turns, and the other post leaves it", () => {
+  const wrong = Object.values(FELL_AT).filter((place) => {
+    const [ride, hall] = [place.split(" ")[0] as RideId, Number(place.split(" ")[1])];
+    const [mended] = plastersOf(plansOf(ride, () => ({ isMended: true }))[hall]!).map(({ matrix }) => matrix).filter((matrix) => isEnormous(matrix.getMaxScaleOnAxis()));
+    // Of two scenes across from each other the first one has the picture.
+    const [scene] = sightSides(ride).get(hall - 1) ?? [];
+    return scene !== undefined && Math.sign(mended!.elements[12]!) !== scene;
+  });
+  expect(wrong).toEqual([]);
 });
 
 test("it takes nothing that its ride hasn't got already, so there is nothing more to be drawn", () => {

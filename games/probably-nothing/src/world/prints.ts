@@ -248,16 +248,16 @@ interface CardText {
 }
 const [KRAFT, BRASS, BLUSH, SKY] = ["#e2c08a", "#c9a24e", "#ffdcd8", "#dcecfb"];
 /** Whoever has seen one of his knows the next: the same paper, the same words under it, and the same cup. */
-const FROM_GRANDAD = { small: "love, Grandad", paper: "#f6eedb", hasRing: true, largest: 93 } as const;
+const GRANDADS_CARD = { small: "love, Grandad", paper: "#f6eedb", hasRing: true, largest: 93 } as const;
 /** Notices somebody has put up. Each belongs in one hall: see `planted` in looks.ts, and what-hangs.ts. */
 const CARDS = {
-  niceIdea: { lines: ["NICE IDEA.", "WON'T WORK."], ...FROM_GRANDAD },
-  inCharge: { lines: ["WHO'S IN", "CHARGE?", "I'LL DO IT."], ...FROM_GRANDAD },
-  realFarm: { lines: ["IS IT A", "REAL FARM?", "I HAVE BOOTS."], ...FROM_GRANDAD, largest: 84 },
-  monkeyToo: { lines: ["I CAN DRAW", "A MONKEY,", "TOO."], ...FROM_GRANDAD },
-  inASock: { lines: ["I KEEP", "MINE IN", "A SOCK."], ...FROM_GRANDAD },
-  myCurtains: { lines: ["I'VE SHUT", "MY CURTAINS.", "YOU TOO?"], ...FROM_GRANDAD },
-  fiveDollars: { lines: ["HOW DO I", "SEND FIVE", "DOLLARS?"], ...FROM_GRANDAD },
+  niceIdea: { lines: ["NICE IDEA.", "WON'T WORK."], ...GRANDADS_CARD },
+  inCharge: { lines: ["WHO'S IN", "CHARGE?", "I'LL DO IT."], ...GRANDADS_CARD },
+  realFarm: { lines: ["IS IT A", "REAL FARM?", "I HAVE BOOTS."], ...GRANDADS_CARD, largest: 84 },
+  monkeyToo: { lines: ["I CAN DRAW", "A MONKEY,", "TOO."], ...GRANDADS_CARD },
+  inASock: { lines: ["I KEEP", "MINE IN", "A SOCK."], ...GRANDADS_CARD },
+  myCurtains: { lines: ["I'VE SHUT", "MY CURTAINS.", "YOU TOO?"], ...GRANDADS_CARD },
+  fiveDollars: { lines: ["HOW DO I", "SEND FIVE", "DOLLARS?"], ...GRANDADS_CARD },
   keysMinded: { lines: ["I'LL LOOK AFTER", "YOUR KEYS"], small: "free!", paper: BRASS },
   somebodysUp: { lines: ["SOMEBODY'S UP.", "COME AND SIT."], paper: "#ffd873" },
   fine: { lines: ["EVERYTHING", "IS FINE"], underlined: 1 },
@@ -266,7 +266,7 @@ const CARDS = {
   steady: { lines: ["STANDS STILL"], small: "(nearly)", paper: KRAFT },
   allFine: { lines: ["ALL LOCKS ARE FINE.", "PLEASE CHANGE", "ALL LOCKS."], paper: BLUSH },
   oneInOneOut: { lines: ["ONE IN,", "ONE OUT"], paper: SKY },
-  changedMyMind: { lines: ["FINE.", "IT WORKED."], ...FROM_GRANDAD },
+  changedMyMind: { lines: ["FINE.", "IT WORKED."], ...GRANDADS_CARD },
   generousPigeon: { lines: ["EVER MET", "A GENEROUS", "PIGEON?"], paper: SKY },
 } satisfies Record<string, CardText>;
 

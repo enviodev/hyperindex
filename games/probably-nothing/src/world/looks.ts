@@ -214,31 +214,32 @@ function putYear(hall: HallPlan, y: number, colors: readonly string[], into = 0)
   }
 }
 const PLAIN = [CREAM, WOOD, YELLOW] as const;
-/** What has come down once has been put together again, at the right post of its entrance: a crack, and two enormous sticking plasters over it. Nobody takes them for the little ones that are there for wear. */
+/** What has come down once has been put together again, at one post of its entrance: a crack, and two enormous sticking plasters over it. Nobody takes them for the little ones that are there for wear. */
 const MEND = { x: 2.62, y: 2, plaster: 0.3, crack: 0.9 };
 /** How high a plaster is where something is only worn. It is three times as long. */
 const FOR_WEAR = 0.12;
 /** `into` is the face that they go on. */
-const mend = (hall: HallPlan, into: number, on?: THREE.Matrix4): void => {
-  hall.stick("crack", MEND.x, MEND.y, into - 0.002, MEND.crack, { lean: 0.4, on });
-  hall.stick("plaster", MEND.x, MEND.y, into - 0.005, MEND.plaster, { lean: 1.1, on });
-  hall.stick("bluePlaster", MEND.x, MEND.y, into - 0.008, MEND.plaster, { lean: -1.15, on });
+const mend = (hall: HallPlan, into: number, { side = 1, on }: { side?: -1 | 1; on?: THREE.Matrix4 } = {}): void => {
+  hall.stick("crack", side * MEND.x, MEND.y, into - 0.002, MEND.crack, { lean: 0.4, on });
+  hall.stick("plaster", side * MEND.x, MEND.y, into - 0.005, MEND.plaster, { lean: 1.1, on });
+  hall.stick("bluePlaster", side * MEND.x, MEND.y, into - 0.008, MEND.plaster, { lean: -1.15, on });
 };
 /** Wool, books and paper have no flat face, so they lean on a board that has been stood before them. */
 const SPLINT = { x: 2.65, width: 0.86, height: 2.6 };
 /** Metres of the board of a shelf, as it is made in toys.ts. */
 const SHELF_LONG = 1.5;
-const mendWithBoard = (into: number, entrance: Build): Build => (hall) => {
+/** `side`: on an upright phone the picture turns to a scene by itself, and the post on the other side leaves it. */
+const mendWithBoard = (into: number, entrance: Build, side: -1 | 1 = 1): Build => (hall) => {
   entrance(hall);
   if (!hall.site.isMended) return;
-  hall.put("shelf", SPLINT.x, SPLINT.height / 2, into, { turn: Math.PI / 2, lean: Math.PI / 2, size: [SPLINT.height / SHELF_LONG, 1, SPLINT.width / SHELF_DEEP], color: YELLOW });
-  mend(hall, into - SHELF_THICK / 2);
+  hall.put("shelf", side * SPLINT.x, SPLINT.height / 2, into, { turn: Math.PI / 2, lean: Math.PI / 2, size: [SPLINT.height / SHELF_LONG, 1, SPLINT.width / SHELF_DEEP], color: YELLOW });
+  mend(hall, into - SHELF_THICK / 2, { side });
 };
 const woodenArch = (colors: readonly string[], digits: readonly string[] = PLAIN): Build => (hall) => {
   const { random } = hall;
   const arch = hall.put("arch", random.range(-0.03, 0.03), 0, 0, { turn: random.range(-0.012, 0.012), color: hall.shade(colors[hall.site.index % colors.length]!) });
   putYear(hall, ARCH.height, digits);
-  if (hall.site.isMended) mend(hall, -0.3, arch);
+  if (hall.site.isMended) mend(hall, -0.3, { on: arch });
   if (!random.chance(hall.damage * 0.8)) return;
   const [x, along, plaster, lean] = [random.pick([-2.76, 2.76]), random.range(0, 6), random.pick(["plaster", "bluePlaster"] as const), random.range(-0.9, 0.9)];
   // Asked for all the same, or the rest of its hall would be another one from the day it was mended.
@@ -974,7 +975,7 @@ export const STYLES: Record<StyleId, Style> = {
     walls: cardboard("#fff"),
     roof: blanket(["awning"], [RED, WOOD]),
     entranceDepth: 0.6,
-    entrance: mendWithBoard(-0.72, bookPortal([RED, TEAL, NAVY, GREEN, "#d98f4a", "#b86a94"], 0)),
+    entrance: mendWithBoard(-0.72, bookPortal([RED, TEAL, NAVY, GREEN, "#d98f4a", "#b86a94"], 0), -1),
     dressing: [mending, litter(12, ["crumb", "crumb", "crumb", "coin", "coin", "paperBall", "button", "marble"])],
     lampshade: GREEN,
   }),

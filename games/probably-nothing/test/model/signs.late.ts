@@ -77,7 +77,7 @@ const isInPicture = (camera: THREE.PerspectiveCamera, point: THREE.Vector3): boo
   const { x, y, z } = line.toWorld(point.clone()).project(camera);
   return Math.abs(x) <= 1 && Math.abs(y) <= 1 && z < 1;
 };
-/** How large the smallest line of a card is on a phone, where the whole card is in the picture for the last time. */
+/** How large the smallest line of a card is on a phone, where the whole card is in the picture for the last time of somebody who looks ahead. A scene across from it turns the picture away: then it takes a slide of the finger to read the card. */
 function lettersOf(card: Decal, matrix: THREE.Matrix4): number {
   const canvas = decalAtlas().image as HTMLCanvasElement;
   const [left, bottom, width, high] = decalCell(card);
