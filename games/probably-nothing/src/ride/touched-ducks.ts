@@ -86,9 +86,9 @@ export class TouchedDucks {
     const duck = host.people.drawn[i];
     const touched = duck && inSight.get(duck.key);
     if (!touched || (hit && touched.pushes.some(({ since }) => since < ONE_HIT))) return;
-    // Whoever lies on the floor is hit there, and gets up as she would have.
-    const isDown = touched.pushes.some(({ push }) => push.falls);
-    if (!isDown) touched.pushes.push({ push: hit ? thrownAt(duck, hit) : this.fingerOn(duck, touched), since: 0 });
+    // Whoever lies on the floor is hit there, and gets up as she would have. With less motion one squash is over before the next.
+    const goesOn = touched.pushes.some(({ push }) => push.falls || host.isStill);
+    if (!goesOn) touched.pushes.push({ push: hit ? thrownAt(duck, hit) : this.fingerOn(duck, touched), since: 0 });
     // The larger, the lower.
     host.audio.squeak(pitchOf(duck));
     host.answer(DUCK_WORDS[duck.duck]);

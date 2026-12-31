@@ -2,8 +2,10 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
 import { Random } from "../src/engine/math.ts";
+import { NECK } from "../src/life/bodies.ts";
+import { duckSkin } from "../src/life/ducks.ts";
 import { DUCKS } from "../src/ride/sights/scene.ts";
-import { pushOf, SECONDS, TIPS_FROM, tumbleAt, WAYS } from "../src/life/tumble.ts";
+import { pushOf, SECONDS, squashAt, TIPS_FROM, tumbleAt, WAYS } from "../src/life/tumble.ts";
 import { loadPeople } from "../src/ride/sights/index.ts";
 import { TouchedDucks } from "../src/ride/touched-ducks.ts";
 
@@ -34,6 +36,11 @@ test("after any hit she stands as before within 1.52 s of a fall and 2.4 s of a 
     if (new Set(seen).size > 1) wrong.push(`${i}: another pose at another rate`);
   }
   expect({ wrong, areBoth: falls > 40 && falls < 160, seconds: [round(SECONDS.fall), SECONDS.rock] }).toEqual({ wrong: [], areBoth: true, seconds: [1.52, 2.4] });
+});
+test("for whoever wants less motion the top of the largest duck goes no more than 2 cm from one picture to the next, at thirty a second", () => {
+  const top = 1.85 * Math.max(...duckSkin(NECK, [0, 0, 0]).map(({ y }) => y));
+  const ways = Array.from({ length: 300 }, (_, i) => Math.abs(squashAt(i / 300 + 1 / 30) - squashAt(i / 300)) * top);
+  expect({ isFelt: Math.max(...ways) > 0.01, isCalm: Math.max(...ways) <= 0.02 }).toEqual({ isFelt: true, isCalm: true });
 });
 test("a ball at 3 m/s on the head of a duck a metre tall makes her rock, at 4 m/s she falls to the nearest side that is free, and where none is she rocks as far as she has room", () => {
   const hit = (speed: number, most: number, free: readonly number[]) => {
@@ -83,10 +90,10 @@ async function hitIn(isStill: boolean): Promise<{ who: string[]; hasFallen: bool
   ducks.dispose();
   return { who: [...who], hasFallen: leans > TIPS_FROM, ends: [topple, toppleAside, stretch, looks].map((value) => round(value)).join(), squeaks, squashed: Number(squashed.toFixed(2)), seconds: Math.ceil(seconds * 10) / 10 };
 }
-test("whoever falls is the one who was hit, whichever scenes come and go, and with less motion she is squashed once by each hit and stays on her feet", async () => {
+test("whoever falls is the one who was hit, whichever scenes come and go, and with less motion she is squashed once and stays on her feet", async () => {
   const [usual, still] = [await hitIn(false), await hitIn(true)];
   expect({ usual: { ...usual, seconds: usual.seconds <= SECONDS.fall + 0.35, squashed: usual.squashed < -0.1 }, still }).toEqual({
     usual: { who: ["2 left 1"], hasFallen: true, ends: "0,0,0,0", squeaks: 3, squashed: true, seconds: true },
-    still: { who: ["2 left 1"], hasFallen: false, ends: "0,0,0,0", squeaks: 2, squashed: -0.12, seconds: 0.8 },
+    still: { who: ["2 left 1"], hasFallen: false, ends: "0,0,0,0", squeaks: 2, squashed: -0.06, seconds: 0.6 },
   });
 });

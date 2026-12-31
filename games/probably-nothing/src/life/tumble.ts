@@ -40,8 +40,8 @@ const [TOO_FAR, SHAKES] = [0.12, 0.18];
 const LANDS = { flat: 0.18, for: 0.08 };
 /** What gives when she is touched. */
 const GIVES = { flat: 0.22, for: 0.55 };
-/** For whoever wants less motion. */
-const LESS = { flat: 0.12, for: 0.3 };
+/** For whoever wants less motion: the top of the largest duck goes less than two centimetres from one picture to the next. */
+const LESS = { flat: 0.06, for: 0.6 };
 /** Seconds until she stands as before. */
 export const SECONDS = { rock: ROCKS.ends[1], fall: FALLS.down + FALLS.stays + FALLS.up + FALLS.shakes, still: LESS.for } as const;
 /** Seconds after the hit that she lands on her side. */
