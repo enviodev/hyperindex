@@ -20,11 +20,14 @@ export const breakLongWords = (line: string): string => line.replace(new RegExp(
 export const LIST_LETTER = (SIZE / DOTS) * WIDTH;
 /** Where it comes out: from behind the rail along the wall, over the desk. */
 const AT = { x: 0.88, y: 0.965, z: BACK + 0.016 };
+/** On the holes along its left side: beside it, a phone held upright would cut the handle in half. */
+const HANDLE_X = AT.x - WIDTH / 2 + 0.005;
 /**
  * What to look at while it does: the newest piece, and what it is pulled down by. The lettering is as large in the
  * picture then as on the card with what is being said. Any further away, and the paper in the printer is before it, and before that card.
+ * It is seen from a little further left than its middle: that is where the handle is, and the lettering ends before its right side.
  */
-export const LIST_IN_VIEW = { at: new THREE.Vector3(AT.x - 0.01, AT.y + 0.185, AT.z), away: 0.5, width: 0.43, height: 0.47 };
+export const LIST_IN_VIEW = { at: new THREE.Vector3(AT.x - 0.038, AT.y + 0.185, AT.z), away: 0.5, width: 0.43, height: 0.47 };
 /** Metres of the wall that a picture of this shape shows from top to bottom, with the share that the card with what is being said `takes` kept clear. */
 export const wallInView = (aspect: number, takes: number): number => Math.max(LIST_IN_VIEW.height / (1 - takes), LIST_IN_VIEW.width / aspect);
 /** Seconds that a piece takes to come up, and that the lamp has to stay on it. */
@@ -195,7 +198,7 @@ export class List {
   offerHandle(): void {
     this.handle.visible = true;
   }
-  readonly handlePath = (t: number) => new THREE.Vector3(AT.x - WIDTH / 2 - 0.005, AT.y + 0.3 - t * 0.2, AT.z + 0.035);
+  readonly handlePath = (t: number) => new THREE.Vector3(HANDLE_X, AT.y + 0.3 - t * 0.2, AT.z + 0.035);
 
   /** Off the wall and into a ball, in the player's own hand. */
   tear(): void {
