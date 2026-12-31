@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
+import { bookOf } from "../../src/ride/hall-book.ts";
+import type { Ride } from "../../src/ride/ride.ts";
+import { RIDES } from "../../src/together/rides.ts";
 import { outOfTurn, rideWithGreedy, type Watched } from "./one-at-a-time.ts";
+import { recordRide } from "./recording.ts";
 import { openWorld } from "./world.ts";
 
 const opening = openWorld();
@@ -35,3 +39,21 @@ test("both faults of each kind are found, by far and by a fifth, and nothing is 
     onAfterAHand: faults({ ...two(20), touches: [30.5] }),
   }).toEqual({ afterAHand: [1, 1, 0], onAfterAHand: 1, rest: [1, 1, 0], quietRest: [1, 1, 0], beforeTheStory: [1, 1, 0], afterTheStory: [1, 1, 0] });
 });
+
+/** Every ride with something on it that is better left alone, and the last hall that has any. */
+const TEMPTING = RIDES.flatMap((ride) => {
+  const halls = bookOf(ride).filter(({ kind }) => kind === "temptation").map(({ hall }) => hall);
+  return halls.length > 0 ? [{ ride, last: Math.max(...halls) }] : [];
+});
+test("whatever is better left alone stirs once for somebody who only looks, on every ride that has it", async () => {
+  const world = await opening;
+  const stirs: Record<string, { stirred: number; waits: number }> = {};
+  for (const { ride, last } of TEMPTING) {
+    let on!: Ride;
+    await recordRide(world, { ride, player: "only looks", screen: "phone", put: (_, begun) => void (on = begun), each: () => {
+      if (on.hallIndex > last) on.onDone?.({} as never);
+    } });
+    stirs[ride] = { stirred: on.attention.begun.filter(({ kind }) => kind === "stir").length, waits: on.temptations.length };
+  }
+  expect(Object.entries(stirs).filter(([, { stirred, waits }]) => stirred !== waits).map((one) => JSON.stringify(one))).toEqual([]);
+}, 240_000);

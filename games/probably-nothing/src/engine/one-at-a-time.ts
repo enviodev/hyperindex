@@ -63,6 +63,8 @@ export type Asking = {
   /** How long it takes. */
   seconds: number;
   side?: -1 | 1;
+  /** It makes no sound, hardly moves, and will be past before anybody has finished speaking: then it may move under the words. */
+  isLastChance?: boolean;
 } & ({ kind: Exclude<Kind, "story-once">; id?: string; isOnce?: false } | {
   kind: Kind;
   /** Whether something that comes only once has been is known by this, so it has one of its own. */
@@ -142,15 +144,15 @@ export class OneAtATime {
     if (running) running.ends = second;
     this.answeredUntil = Math.max(this.answeredUntil, second + seconds);
   }
-  private refusalOf({ kind, seconds, isOnce = kind === "story-once", id = kind }: Asking): Refusal | null {
+  private refusalOf({ kind, seconds, isLastChance = false, isOnce = kind === "story-once", id = kind }: Asking): Refusal | null {
     const { begun, second, spoke, keptFor, now: { hall, says, untilStory, eyesOn } } = this;
     const last = begun.at(-1);
     const rest = REST[this.place];
     if (this.place === "quietRide" && !KINDS[kind].isForQuietRides) return "not on this ride";
     if (isOnce && begun.some((one) => one.id === id)) return "it has been";
     if (eyesOn && eyesOn !== kind) return "nobody has eyes for it";
-    if (says || (spoke && second - spoke.at < AFTER_WORDS[spoke.of])) return "somebody speaks";
-    if (untilStory() < seconds + BEFORE_STORY) return "the story comes";
+    if (!isLastChance && (says || (spoke && second - spoke.at < AFTER_WORDS[spoke.of]))) return "somebody speaks";
+    if (!isLastChance && untilStory() < seconds + BEFORE_STORY) return "the story comes";
     if (this.running) return "something else is on";
     if (last && second - last.ends < rest) return "too soon after the last";
     if (keptFor && keptFor.id !== id) return "kept for the story";
