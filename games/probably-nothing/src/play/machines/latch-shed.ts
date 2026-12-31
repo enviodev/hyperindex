@@ -56,7 +56,7 @@ export class LatchShed extends Machine {
       const mitten = this.moving(made.mittens[i]!, 0, y + 0.02, LEAF.thick / 2 + LATCH.thick + 0.05);
       mitten.scale.x = side;
       mitten.visible = false;
-      this.grips.push({ id: `latch-${i}`, on: leaf, object, radius: 0.17, enabled: false, verb: "press", onPress: () => this.press(i) });
+      this.grips.push({ id: `latch-${i}`, on: leaf, object, radius: 0.17, enabled: false, verb: "press", clicks: "quiet", onPress: () => this.press(i) });
       return { object, mitten, side, up: 0, away: 1, isHeld: false };
     });
   }

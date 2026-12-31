@@ -85,11 +85,9 @@ export class KnobPuzzle extends Machine {
     this.beside = { id: "beside", on: this.group, at: BESIDE.at.clone(), turn: BESIDE.turn, accepts: () => this.isAtHome };
     this.sockets.push(this.beside, { id: "place", on: this.group, at: this.home.clone(), turn: lean, snapsWithin: 0.07, accepts: () => !this.isAtHome });
     this.grip = {
-      id: "coin", on: this.group, object: coin, radius: 0.24, enabled: false, verb: "carry", mass: 2.6, sockets: this.sockets,
+      id: "coin", on: this.group, object: coin, radius: 0.24, enabled: false, verb: "carry", mass: 2.6, madeOf: "brass", sockets: this.sockets,
       onDrop: (socket) => {
-        if (!socket) return;
-        this.isAtHome = socket.id === "place";
-        if (this.isAtHome) this.sounds.impact(1.6, 2.6);
+        if (socket) this.isAtHome = socket.id === "place";
       },
     };
     this.grips.push(this.grip);

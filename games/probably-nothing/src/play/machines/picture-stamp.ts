@@ -238,7 +238,7 @@ export class PictureStamp extends Machine {
 
     this.stamp = this.moving(stamp, ...HOME.toArray());
     this.grip = {
-      id: "stamp", on: this.group, object: this.stamp, radius: 0.15, enabled: false, verb: "carry", mass: 0.7, sockets: this.sockets,
+      id: "stamp", on: this.group, object: this.stamp, radius: 0.15, enabled: false, verb: "carry", mass: 0.7, madeOf: "wood", sockets: this.sockets,
       onDrop: (socket) => socket && this.press(socket),
     };
     this.grips.push(this.grip);
@@ -291,7 +291,6 @@ export class PictureStamp extends Machine {
       return;
     }
     this.sounds.thump();
-    this.sounds.impact(1.2, 4, "felt");
     this.jury.isPuzzled = false;
   }
   private print(on: PlaceId): void {

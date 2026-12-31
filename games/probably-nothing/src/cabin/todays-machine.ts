@@ -108,7 +108,7 @@ export class TodaysMachine extends WoodenIndexer {
       const piece: Piece = {
         object: this.moving(object, at.x, at.y, at.z), place, index, at, is: isEaten ? "eaten" : "offered", size: 0, wait: 0.12 + index * 0.13, heldFor: 0,
         grip: {
-          id: `today-${index}`, verb: "carry", on: this.group, object, radius: 0.055, mass: 0.15, falls: true, sockets: [head],
+          id: `today-${index}`, verb: "carry", on: this.group, object, radius: 0.055, mass: 0.15, madeOf: "wood", falls: true, sockets: [head],
           get enabled() {
             return isPieceFree(piece);
           },
@@ -127,7 +127,7 @@ export class TodaysMachine extends WoodenIndexer {
       return {
         paper,
         grip: {
-          id: `today-tag-${i}`, verb: "press", on: this.group, object: paper.mesh, radius: 0.045,
+          id: `today-tag-${i}`, verb: "press", clicks: "key", on: this.group, object: paper.mesh, radius: 0.045,
           get enabled() {
             return isThere();
           },
@@ -189,7 +189,12 @@ export class TodaysMachine extends WoodenIndexer {
   private goIn(piece: Piece): void {
     piece.is = "going";
     this.sounds.pop(1.1);
-    this.send(piece.object, SOCKETS[0], { seconds: this.isCalm ? 0.15 : 0.42, hop: 0.05, then: () => this.put(piece) });
+    this.send(piece.object, SOCKETS[0], { seconds: this.isCalm ? 0.15 : 0.42, hop: 0.05, then: () => this.arrive(piece) });
+  }
+  /** It has come by itself. In a hand, the hand makes the sound of it. */
+  private arrive(piece: Piece): void {
+    this.sounds.impact(0.3, 3);
+    this.put(piece);
   }
   private put(piece: Piece): void {
     this.stop(piece.object);
@@ -197,7 +202,6 @@ export class TodaysMachine extends WoodenIndexer {
     piece.object.position.copy(SOCKETS[0]);
     piece.object.quaternion.identity();
     piece.is = "in";
-    this.sounds.impact(0.3, 3);
     // The one that is only shown isn't a go.
     if (this.phase !== "choosing") return;
     this.phase = "reading";
@@ -238,7 +242,7 @@ export class TodaysMachine extends WoodenIndexer {
     this.startCounting();
     const right = this.pieces[this.question.right]!;
     right.is = "going";
-    this.send(right.object, SOCKETS[0], { wait: 0.5, seconds: 0.5, hop: 0.05, then: () => this.put(right) });
+    this.send(right.object, SOCKETS[0], { wait: 0.5, seconds: 0.5, hop: 0.05, then: () => this.arrive(right) });
   }
   /** Into the hungry bin with it. */
   private feed(piece: Piece): void {

@@ -86,7 +86,7 @@ export class SumCheckers extends Machine {
     this.spare = this.moving(spare);
     for (const small of [spare, this.hats.group, this.notices.group]) small.traverse((part) => void (part.castShadow = false));
     this.sockets.push(...ODD.map(({ seat }, i): Socket => ({ id: `odd-${i}`, on: this.group, at: SEATS[seat]!.clone(), turn: turned(0, FACING), accepts: () => !this.replaced.includes(i) })));
-    this.grips.push({ id: "same-hamster", on: this.group, object: this.spare, radius: 0.2, enabled: false, verb: "carry", mass: 0.2, sockets: this.sockets, onDrop: (socket) => (socket ? this.swap(this.sockets.indexOf(socket)) : this.pointOut()) });
+    this.grips.push({ id: "same-hamster", on: this.group, object: this.spare, radius: 0.2, enabled: false, verb: "carry", mass: 0.2, madeOf: "felt", sockets: this.sockets, onDrop: (socket) => (socket ? this.swap(this.sockets.indexOf(socket)) : this.pointOut()) });
     this.climbOut();
     this.arrange();
   }

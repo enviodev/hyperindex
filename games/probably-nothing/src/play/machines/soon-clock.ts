@@ -55,7 +55,7 @@ export class SoonClock extends Machine {
     for (const part of [lids, hammer]) markMoving(part);
     [this.lids, this.hammer] = [lids, hammer];
     this.clock.add(lids, hammer);
-    this.grips.push({ id: "five-more-minutes", on: this.group, object: this.clock, radius: 0.32, enabled: false, verb: "press", onPress: () => this.putOff() });
+    this.grips.push({ id: "five-more-minutes", on: this.group, object: this.clock, radius: 0.32, enabled: false, verb: "press", clicks: "quiet", onPress: () => this.putOff() });
     this.arrange();
   }
   private putOff(): void {

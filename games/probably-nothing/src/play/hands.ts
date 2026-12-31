@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Frame } from "../engine/closer.ts";
-import type { GameAudio } from "../engine/audio.ts";
 import type { Input } from "../engine/input.ts";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
+import type { MadeOf } from "../engine/toy-sounds.ts";
 import { follow, line } from "../world/line.ts";
 import { isStill } from "../settings.ts";
 import { Flick, type Swipe, throwOf } from "./flick.ts";
+import { type Click, clicked, type HandAudio, handleStopped, landed, putBack, taken, tookHandle } from "./hand-sounds.ts";
 import { meaningOf } from "./touch-order.ts";
 
 /** Where a thing can be put. Positions are local to `on`: the scene, or `cart.body`. */
@@ -54,6 +55,8 @@ interface CarryGrip {
   verb: "carry";
   /** Kilograms. A heavy thing lags behind the pointer. */
   mass: number;
+  /** What it sounds like when it is taken and put down. test/made-of.test.ts lists who doesn't say. */
+  madeOf?: MadeOf;
   sockets: Socket[];
   /** It stretches from where it was and twangs back. */
   elastic?: boolean;
@@ -69,6 +72,8 @@ interface CarryGrip {
 /** A tap does it, and so does a pull all the way. */
 interface PullGrip {
   verb: "pull";
+  /** What its handle is made of. Wood if absent. */
+  madeOf?: MadeOf;
   /** Where the handle is, from 0 to 1. Hands puts `object` there if `on` is its parent; otherwise that is for `onMove`. */
   path(t: number): THREE.Vector3;
   /** Goes back when let go, and after `onDone`. Otherwise it stays, and can be pulled once. */
@@ -86,6 +91,8 @@ interface PullGrip {
 }
 interface PressGrip {
   verb: "press";
+  /** A button if absent. Whatever answers by itself within a tenth of a second is quiet. */
+  clicks?: Click;
   onPress(): void;
 }
 export type Grip = Held & (CarryGrip | PullGrip | PressGrip);
@@ -178,6 +185,7 @@ const picked = new THREE.Vector3();
 
 /** It is there to be pressed, so a finger that stays on it still does that. */
 const isButton = (grip: Grip): boolean => grip.verb === "press" && grip.owner !== "nobody" && !grip.isLookedAt;
+const handleOf = ({ madeOf = "wood" }: Pull): MadeOf => madeOf;
 const restOf = (grip: Pull): number => grip.rest?.() ?? 0;
 /** How much of its way it goes in a second when nobody holds it. */
 const paceOf = (grip: Pull, usual: number): number => (grip.byItself ? 1 / grip.byItself : usual);
@@ -232,7 +240,7 @@ export class Hands {
   readonly camera: THREE.PerspectiveCamera;
   private readonly scene: THREE.Scene;
   private readonly input: Input;
-  private readonly audio: GameAudio;
+  private readonly audio: HandAudio;
   private readonly states = new Map<Grip, State>();
   private motions: Motion[] = [];
   private readonly caster = new THREE.Raycaster();
@@ -276,7 +284,7 @@ export class Hands {
   private eyeZ = 0;
   private pulledFrom = 0;
 
-  constructor(parts: { scene: THREE.Scene; camera: THREE.PerspectiveCamera; input: Input; audio: GameAudio }) {
+  constructor(parts: { scene: THREE.Scene; camera: THREE.PerspectiveCamera; input: Input; audio: HandAudio }) {
     this.scene = parts.scene;
     this.camera = parts.camera;
     this.input = parts.input;
@@ -523,12 +531,13 @@ export class Hands {
     const ahead = this.camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
     const velocity = ahead.clone().multiplyScalar(forward).addScaledVector(new THREE.Vector3().crossVectors(ahead, UP), right).addScaledVector(UP, up);
     velocity.applyQuaternion(line.at(this.pointOf(grip).z).turn.invert());
-    this.audio.pop(1.1);
+    this.soundOf(grip, taken);
     grip.onFlick!(velocity.clampLength(0, MOST_THROW));
   }
   /** One tug at something on elastic. Anything else is flicked by whoever owns it. */
   private tap(grip: Carry): void {
     this.countTouch();
+    this.soundOf(grip, taken);
     if (grip.elastic && !this.isMoving(grip)) {
       this.rememberHome(grip);
       const velocity = new THREE.Vector3(0, 0.5, 1).normalize().multiplyScalar(TUG);
@@ -662,7 +671,7 @@ export class Hands {
       this.strayed = 0;
       this.dragFrom.copy(this.fingerPixels());
       this.heldBeside.copy(this.dragFrom).sub(this.pixelsAt(grip, state.t));
-      this.audio.strike();
+      tookHandle(this.audio, handleOf(grip));
       return;
     }
     const wasReturning = this.motions.some((motion) => motion.grip === grip);
@@ -670,13 +679,16 @@ export class Hands {
     if (!wasReturning) this.rememberHome(grip);
     this.dragFrom.copy(this.fingerPixels());
     this.strayed = 0;
-    this.audio.key();
+    this.soundOf(grip, taken);
   }
   private press(grip: Grip): void {
     if (grip.verb !== "press") return;
     this.states.get(grip)!.dipLeft = DIP_SECONDS;
-    this.audio.key();
+    clicked(this.audio, grip.clicks ?? "button");
     grip.onPress();
+  }
+  private soundOf({ madeOf = "wood", mass }: Carry, sounds: (audio: HandAudio, madeOf: MadeOf, mass: number) => void): void {
+    sounds(this.audio, madeOf, mass);
   }
   private rememberHome({ object }: Grip): void {
     for (const [grip, state] of this.states) if (grip.object === object) state.home = { parent: object.parent ?? this.scene, position: object.position.clone(), turn: object.quaternion.clone() };
@@ -744,10 +756,10 @@ export class Hands {
     this.setOrigin(grip.object, place.copy(this.at).sub(middle));
     this.strayed = Math.max(this.strayed, this.fingerPixels().distanceTo(this.dragFrom));
     if (this.heldFor < SNAPS_AFTER || this.strayed < TAP.pixels) return;
-    const taken = grip.sockets.find((socket) => socket.snapsWithin !== undefined && socket.accepts(grip) && socketPoint(socket, place).add(middle).distanceTo(this.at) < socket.snapsWithin);
-    if (!taken) return;
+    const caughtBy = grip.sockets.find((socket) => socket.snapsWithin !== undefined && socket.accepts(grip) && socketPoint(socket, place).add(middle).distanceTo(this.at) < socket.snapsWithin);
+    if (!caughtBy) return;
     this.held = null;
-    this.fly(grip, taken, new THREE.Vector3(), 0, false);
+    this.fly(grip, caughtBy, new THREE.Vector3(), 0, false);
   }
   /** What is seen on it is on it, and so is a thumb that is on it itself. */
   private rubbedAt(ray: THREE.Ray, on: THREE.Mesh): THREE.Vector3 | null {
@@ -941,7 +953,7 @@ export class Hands {
       object.position.copy(to.at);
       object.quaternion.copy(to.turn ?? STILL);
       object.updateMatrixWorld();
-      this.audio.clunk(0.35);
+      this.soundOf(motion.grip, landed);
       // Off the list first: what comes of landing may be another journey.
       this.stop(motion.grip);
       motion.grip.onDrop(to, velocity);
@@ -954,6 +966,7 @@ export class Hands {
       object.position.lerpVectors(motion.from, position, eased).y += Math.sin(t * Math.PI) * 0.12;
       object.quaternion.slerpQuaternions(motion.fromTurn, turn, eased);
       if (t < 1) return false;
+      this.soundOf(motion.grip, putBack);
     } else {
       const { velocity } = motion;
       for (let left = dt; left > 1e-6; left -= 1 / 240) {
@@ -977,7 +990,7 @@ export class Hands {
       if (then !== undefined) this.motions.push({ kind: "pull", grip, goal: then, rate: 1.4 });
       return true;
     }
-    this.audio.clunk(0.6);
+    handleStopped(this.audio, handleOf(grip));
     this.stop(grip);
     if (!grip.springsBack) state.done = true;
     grip.onDone();

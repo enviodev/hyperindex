@@ -8,6 +8,7 @@ import { approach, clamp } from "../engine/math.ts";
 import { FONTS } from "../engine/text.ts";
 import type { Grip, Socket } from "../play/hands.ts";
 import type { MachineSounds } from "../play/machines/machine.ts";
+import { QUIET_RIDES } from "../ride/looks-of-rides.ts";
 import { fill, formatAnswer } from "../story/filled.ts";
 import type { Line } from "../story/script.ts";
 import { byWagon } from "./by-wagon.ts";
@@ -40,8 +41,6 @@ export interface ToyEvents<Run extends ToyRun> {
 }
 type Step = 0 | 1 | 2;
 const KEYS = ["contract", "event", "measure"] as const;
-/** Nobody cheers there: people lost their savings. */
-const QUIET = ["peg", "halt", "weekend"];
 /** Where the block that a right answer earns comes down: on the blocks of the belt, before the question. */
 const HEAD = { at: new THREE.Vector3(0, BELT.y + BELT.size, 0.05), falls: 0.55, seconds: 0.42, high: 0.08 };
 
@@ -170,7 +169,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
       const piece: Piece = {
         object: this.moving(object), place, index, step, contract, at: new THREE.Vector3(), is: "away", size: 0, wait: 0, heldFor: 0,
         grip: {
-          id: `toy-${KEYS[step]}-${step === 1 ? `${contract}.` : ""}${index}`, verb: "carry", on: this.group, object, radius: PIECE.width * 0.52, mass: 0.15, falls: true, sockets: [socketsOf[step]!],
+          id: `toy-${KEYS[step]}-${step === 1 ? `${contract}.` : ""}${index}`, verb: "carry", on: this.group, object, radius: PIECE.width * 0.52, mass: 0.15, madeOf: "wood", falls: true, sockets: [socketsOf[step]!],
           get enabled() {
             return isPieceFree(piece);
           },
@@ -183,7 +182,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     this.grips.push(...this.pieces.map(({ grip }) => grip));
     const isUp = () => this.isUp;
     this.grips.push({
-      id: "toy-door", verb: "press", on: this.group, object: this.door, radius: 0.055,
+      id: "toy-door", verb: "press", clicks: "quiet", on: this.group, object: this.door, radius: 0.055,
       get enabled() {
         return isUp();
       },
@@ -191,7 +190,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     });
     const isOffered = () => this.takeHome.mesh.visible;
     this.grips.push({
-      id: "toy-take-home", verb: "press", on: this.group, object: this.takeHome.mesh, radius: 0.09,
+      id: "toy-take-home", verb: "press", clicks: "key", on: this.group, object: this.takeHome.mesh, radius: 0.09,
       get enabled() {
         return isOffered();
       },
@@ -282,7 +281,12 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
   private goIn(piece: Piece): void {
     piece.is = "going";
     this.sounds.pop(1.1);
-    this.send(piece.object, SOCKETS[piece.step], { seconds: this.isCalm ? 0.15 : 0.42, hop: 0.05, then: () => (this.isTurnOf(piece) ? this.put(piece) : (piece.is = "away")) });
+    this.send(piece.object, SOCKETS[piece.step], { seconds: this.isCalm ? 0.15 : 0.42, hop: 0.05, then: () => (this.isTurnOf(piece) ? this.arrive(piece) : (piece.is = "away")) });
+  }
+  /** It has come by itself. In a hand, the hand makes the sound of it. */
+  private arrive(piece: Piece): void {
+    this.sounds.impact(0.3, 3);
+    this.put(piece);
   }
   private put(piece: Piece): void {
     const { step, index } = piece;
@@ -293,7 +297,6 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     piece.is = "in";
     if (this.picks[KEYS[step]] === index) return;
     this.picks[KEYS[step]] = index;
-    this.sounds.impact(0.3, 3);
     this.sounds.tock(step * 2);
     if (step === 0) this.showNotes();
     if (KEYS.every((key) => this.picks[key] !== undefined)) return void this.start(this.picks as ToyPicks);
@@ -499,7 +502,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     if (this.isRight) {
       const wagon = byWagon(run);
       this.say([speed, ...(wagon ? [{ text: wagon, size: 27 }] : [])]);
-      if (QUIET.includes(chapter.id)) sounds.bell(0.35);
+      if (QUIET_RIDES.includes(chapter.id)) sounds.bell(0.35);
       else {
         sounds.bell(0.8);
         if (!this.isCalm) this.flow.jump();

@@ -105,7 +105,7 @@ export class PullAlongDuck extends Machine {
           this.sounds.tock();
         },
       },
-      { id: "shutter", on: this.group, object: hatch.group, radius: 0.2, enabled: false, verb: "press", onPress: () => this.knock() },
+      { id: "shutter", on: this.group, object: hatch.group, radius: 0.2, enabled: false, verb: "press", clicks: "quiet", onPress: () => this.knock() },
     );
     this.place(0);
   }

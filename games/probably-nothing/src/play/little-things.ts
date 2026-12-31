@@ -51,7 +51,7 @@ abstract class LittleThing {
     this.group.rotation.y = -side * 0.45;
     this.group.visible = false;
     ride.scene.add(this.group);
-    this.grip = { id: `little-${hall}`, verb: "press" as const, on: this.group, object: touched, radius, enabled: false, onPress: () => this.touch() };
+    this.grip = { id: `little-${hall}`, verb: "press" as const, clicks: "quiet" as const, on: this.group, object: touched, radius, enabled: false, onPress: () => this.touch() };
     ride.hands.add(this.grip);
   }
   /** What it sounds like, besides what `show` does. */
@@ -204,7 +204,7 @@ class HamsterWave extends LittleThing {
   protected show(before: number): void {
     for (const [i, { body, open, shut }] of this.hamsters.entries()) {
       const age = this.since - i * HamsterWave.later;
-      if (age >= 0 && before - i * HamsterWave.later < 0) this.ride.services.audio.squeak(0.9 + i * 0.12);
+      if (age > 0 && before <= i * HamsterWave.later) this.ride.services.audio.squeak(0.9 + i * 0.12);
       const isAwake = age >= 0 && age < 1.6;
       [open.visible, shut.visible] = [isAwake, !isAwake];
       const up = isAwake && !this.isStill ? hill(age / 0.4) * 0.4 + hill((age - 0.45) / 0.3) * 0.18 : 0;

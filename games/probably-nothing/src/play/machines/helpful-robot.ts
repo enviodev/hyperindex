@@ -119,7 +119,7 @@ export class HelpfulRobot extends Machine {
     this.home = { id: "own-hook", on: this.group, at: this.key.position.clone(), accepts: () => this.keyIsWith === "robot" };
     this.chest = { id: "robot-hook", on: this.group, at: new THREE.Vector3(ROBOT.x, HOOK.y - KEY.hangs, HOOK.z + 0.05), accepts: () => this.keyIsWith === "driver" };
     this.sockets.push(this.home, this.chest);
-    this.grips.push({ id: "own-key", on: this.group, object: this.key, radius: 0.17, enabled: false, verb: "carry", mass: 0.3, sockets: this.sockets, onDrop: (socket) => void (socket && this.hang(socket)) });
+    this.grips.push({ id: "own-key", on: this.group, object: this.key, radius: 0.17, enabled: false, verb: "carry", mass: 0.3, madeOf: "brass", sockets: this.sockets, onDrop: (socket) => void (socket && this.hang(socket)) });
     this.arrange();
   }
 

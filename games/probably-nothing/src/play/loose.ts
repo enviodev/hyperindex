@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
 import { Random } from "../engine/math.ts";
 import { markMoving } from "../engine/raytrace-surface.ts";
+import type { MadeOf } from "../engine/toy-sounds.ts";
 import { place } from "../world/assets.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import { board, PAINT, plain, put, scrap, turned, Workbench } from "../world/workshop.ts";
@@ -190,7 +191,7 @@ export class LooseToys {
       this.floor.add(object);
       const toy: LooseToy = {
         object, shape, mass, fills, spot, loose: null, keeper: null, taps: 0, leftAt: null, fliesFor: 0, duckAt: null, isForThem: false,
-        grip: { id: `loose-${KINDS[spot.toy]!.id}`, on: this.floor, object, radius: 0.17, enabled: false, verb: "carry", mass, sockets: [], falls: true, owner: "nobody", onDrop: (_, velocity) => this.letGo(toy, velocity), onFlick: (velocity) => this.flick(toy, velocity) },
+        grip: { id: `loose-${KINDS[spot.toy]!.id}`, on: this.floor, object, radius: 0.17, enabled: false, verb: "carry", mass, madeOf, sockets: [], falls: true, owner: "nobody", onDrop: (_, velocity) => this.letGo(toy, velocity), onFlick: (velocity) => this.flick(toy, velocity) },
       };
       this.lieDown(toy);
       parts.hands.add(toy.grip);
@@ -383,11 +384,11 @@ interface Made {
   object: THREE.Object3D;
   shape: "box" | "ball";
   mass: number;
-  madeOf: "wood" | "box" | "glass" | "brass" | "felt";
+  madeOf: MadeOf;
   fills: number;
 }
 const COLORS = [PAINT.red, PAINT.blue, PAINT.yellow, PAINT.green, PAINT.orange, PAINT.teal];
-const model = async (id: "baseball_01" | "carved_wooden_elephant" | "horse_statue_01", height: number, shape: Made["shape"], mass: number, madeOf: Made["madeOf"], fills: number): Promise<Made> => ({ object: await place(id, { height }), shape, mass, madeOf, fills });
+const model = async (id: "baseball_01" | "carved_wooden_elephant" | "horse_statue_01", height: number, shape: Made["shape"], mass: number, madeOf: MadeOf, fills: number): Promise<Made> => ({ object: await place(id, { height }), shape, mass, madeOf, fills });
 /** `i` is for its colour: 0 is red. */
 const KINDS: readonly { id: "elephant" | "ball" | "block" | "baseball" | "rings"; make: (i: number) => Promise<Made> }[] = [
   { id: "elephant", make: () => model("carved_wooden_elephant", 0.24, "box", 0.4, "wood", 0.55) },

@@ -114,7 +114,7 @@ export class RolyPoly extends Machine {
     this.group.add(this.price.mesh);
     this.foot = this.moving(new THREE.Group().add(coin), COIN.x, COIN.foot, COIN.z);
     this.grips.push({
-      id: "coin", on: this.group, object: coin, radius: 0.2, enabled: false, verb: "pull", springsBack: true, isTrack: true, byItself: 1,
+      id: "coin", on: this.group, object: coin, radius: 0.2, enabled: false, verb: "pull", madeOf: "brass", springsBack: true, isTrack: true, byItself: 1,
       path: (t) => this.middleAt(LEANS[this.day]! * (1 - t)),
       onMove: (t) => (this.pulled = t),
       onDone: () => this.stand(),
