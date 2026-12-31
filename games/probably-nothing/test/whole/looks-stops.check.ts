@@ -20,6 +20,8 @@ for (const ride of LOOKED_AT) {
       if (kind !== "scene" || !sightHalls(ride).includes(hall)) continue;
       await goToHall(game, -z / HALL_LENGTH);
       await game.step(SETTLES);
+      // It has rolled on in that time, by more on a slow machine's long pictures, and what is before a scene from there is another matter.
+      await goToHall(game, -z / HALL_LENGTH);
       const seen = await game.page.evaluate((hall) => window.wholeLooks!.sceneHidden(hall), hall);
       game.log(`scene ${hall}: ${seen === null ? "not there" : `${Math.round(seen * 100)} % behind the wagon`}`);
       if (seen === null) hidden.push(`${hall}: the scene isn't there`);
