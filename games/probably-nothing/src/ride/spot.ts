@@ -1,5 +1,6 @@
 import type * as THREE from "three";
 import type { Line } from "../story/script.ts";
+import { REST_SECONDS } from "../story/talk.ts";
 import type { Ride } from "./ride.ts";
 
 /** Something that answers to the lamp being held on it, and isn't a record. */
@@ -59,7 +60,7 @@ export class LastLight {
     if (!next) return;
     const before = this.waited;
     this.waited += dt;
-    if (before < ASKS.says && this.waited >= ASKS.says) void ride.services.talk.say([this.hint]);
+    if (before < ASKS.says && this.waited >= ASKS.says) void ride.services.talk.say([this.hint], { after: REST_SECONDS });
     if (this.waited >= ASKS.lampGoes) ride.hands.shineAt(next.position, dt);
     if (this.waited >= ASKS.lights) next.light();
   }

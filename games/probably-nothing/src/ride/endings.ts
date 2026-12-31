@@ -5,6 +5,7 @@ import { approach, clamp } from "../engine/math.ts";
 import { drawnHome } from "../cabin/crayon.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { BIG_COMPUTER, DOOR, NO_OLD_LOCKS } from "../story/script.ts";
+import { REST_SECONDS } from "../story/talk.ts";
 import { beam, HALF_WIDTH } from "../world/surfaces.ts";
 import { Machine } from "./machine.ts";
 import { toySurface } from "../world/toys.ts";
@@ -173,7 +174,7 @@ class SteelDoor implements Ending {
   async arrive(ride: Ride): Promise<void> {
     const { audio, talk } = ride.services;
     audio.gateMusic(0.15, 3);
-    void talk.say(DOOR.shut);
+    void talk.say(DOOR.shut, { after: REST_SECONDS });
     ride.spots.push(this.sign);
     this.asks = new LastLight([this.sign], DOOR.shut[0]!);
     await this.sign.lit();

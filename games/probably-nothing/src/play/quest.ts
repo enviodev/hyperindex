@@ -3,7 +3,7 @@ import { clamp } from "../engine/math.ts";
 import type { Ride } from "../ride/ride.ts";
 import { FIRST_TIMES } from "../story/job-lines.ts";
 import type { Line } from "../story/script.ts";
-import type { Talk } from "../story/talk.ts";
+import { REST_SECONDS, type Talk } from "../story/talk.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import type { Grip, Hands, Task } from "./hands.ts";
 import type { EvidenceWords, Slip, SlipWords } from "./slip.ts";
@@ -278,7 +278,7 @@ export class Quests {
     if (!remembers || talk.busy || remembers.data.heard.includes(id)) return;
     remembers.data.heard.push(id);
     remembers.write();
-    void talk.say([FIRST_TIMES[about]]);
+    void talk.say([FIRST_TIMES[about]], { after: BREATH });
   }
   private printSlip(): void {
     const { slip } = this.stage;
@@ -323,7 +323,7 @@ export class Quests {
     if (help === "hint" && !this.hinted) {
       this.hinted = true;
       const hint = step.hint === undefined && act.do !== "wait" ? instruction(job) : step.hint;
-      if (hint) void talk.say([hint], { givesWay: true });
+      if (hint) void talk.say([hint], { givesWay: true, after: REST_SECONDS, mustBeHeard: !this.isUnderstood(job.id) });
     }
     if (help !== "help" || act.do === "wait" || act.do === "choose") return;
     if (act.do === "shine") return hands.shineAt(act.at, dt);

@@ -119,6 +119,14 @@
         "colors": {"wall":[[0.707,0.052,0.115],[0.806,0.02,0.059],[0.612,-0.051,-0.003]],"floor":[[0.691,-0.07,0.069],[0.78,0.012,0.142],[0.634,0.042,0.081]],"scene":[]},
         "light": {"sum":0.63,"color":[0.829,0.053,0.113],"lamps":5,"beam":"usual"},
         "phone": {"shares":{"hall":0.495,"scene":0.007,"ducks":0.002,"wagon":0.333,"card":0.116,"things":0.044,"outside":0.002},"scenes":{}}
+      },
+      "scene 7": {
+        "computer": {"shares":{"hall":0.638,"scene":0.082,"ducks":0.033,"wagon":0.135,"card":0.056,"things":0.056,"outside":0},"scenes":{"right":{"x":0.707,"y":0.53,"high":0.649}}},
+        "places": {"right":{"x":2.27,"y":0,"into":6.4,"turn":-0.08}},
+        "colors": {"wall":[[0.806,0.017,0.059],[0.717,0.041,0.116],[0.668,0.08,0.076]],"floor":[[0.691,-0.07,0.069],[0.766,0.018,0.133],[0.632,0.04,0.071]],"scene":[[0.968,0.004,0.028],[0.808,-0.071,0.007],[0.513,-0.042,0.003]]},
+        "light": {"sum":0.34,"color":[0.822,0.054,0.122],"lamps":3,"beam":"narrow"},
+        "phone": {"shares":{"hall":0.289,"scene":0.14,"ducks":0.062,"wagon":0.305,"card":0.116,"things":0.088,"outside":0},"scenes":{"right":{"x":0.66,"y":0.51,"high":0.439}}},
+        "changed": {"because":["The last scene of the cats has a line now, and so a stop"],"first":null,"forTheLead":true}
       }
     }
   },

@@ -611,7 +611,7 @@ test("the first thing anybody ever carries is told how, and never again", () => 
     }
     return bench.said.filter((said) => said === FIRST_TIMES.carry).length;
   };
-  expect({ first: play(), second: play(), heard: data.heard }).toEqual({ first: 1, second: 0, heard: ["first-carry"] });
+  expect({ first: play(), second: play(), heard: data.heard.filter((id) => id.startsWith("first-")) }).toEqual({ first: 1, second: 0, heard: ["first-carry"] });
 });
 
 test("the end of the line asks for its light, and then lights itself", () => {

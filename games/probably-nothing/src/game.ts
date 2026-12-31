@@ -581,7 +581,8 @@ export class Game {
     };
     cabin.onWarned = (card) => {
       talk.hush();
-      void talk.say([card === "tin" && !sentFor ? TEMPTED.tin.offer : TEMPTED[card].once]);
+      const isWarned = card === "tin" && !sentFor && sayOnlyOnce(save, TEMPTED.tin.offer, (line) => (void talk.say([line]), true));
+      if (!isWarned) void talk.say([TEMPTED[card].once]);
     };
     cabin.onIdle = (card) => {
       if (card === "tin" && !talk.busy) void talk.say([TEMPTED.tin.idle]);

@@ -190,7 +190,7 @@ export const thePriceOfADuck = scene({
     // From the wing of the one into the wing of the other, on the side of the line, where nobody is in front of it.
     const wing = side > 0 ? 0 : 1;
     stage.hold(given, clerk, wing, {}, [0, 0, 0.1]);
-    stage.hold(kept, guest, wing, {}, [side * 0.02, 0, 0.1]);
+    stage.hold(kept, guest, wing, {}, [side * 0.05, 0, 0.13]);
     const lies: At = [given.position.x, SHELF, given.position.z];
     lay(price, between(between(lies, given.position.toArray(), reaches), kept.position.toArray(), taken, 0.12), {}, smoothstep(0.9, 1.3, part) * (1 - smoothstep(ASKS - 2.1, ASKS - 1.6, part)));
     // It stays where the clerk has put it down.

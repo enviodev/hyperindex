@@ -106,3 +106,12 @@ test("two scenes that stand close together are both told: the second waits until
   for (; now < 40; now++) teller.update(1, { isBusy: now < busyUntil, isResting: now < busyUntil + 4, find: (_, hall): Sighting => (hall === 3 ? { is: "lookedAt", at: null } : (hall === 1 ? now >= 2 && now < 12 : now >= 3 && now < 18) ? { is: "stop", at: null } : { is: "ahead" }) });
   expect(said).toEqual(["4 The bank has broken.", "14 The dollar falls.", "24 A cat."]);
 });
+
+test("where one is comes before the first scene, though that is near enough to be told of, too", () => {
+  const said: string[] = [];
+  const told: Told = { data: { told: {}, played: 0 }, write() {} };
+  const teller = new ToldWhenSeen(entriesOf([about(0, "2010."), about(1, "Two pizzas.", "scene"), about(9, "Home.")]), { say: ([line]) => void said.push(line![1]), told });
+  // Somebody speaks at first, and the story waits for that.
+  for (let tick = 0; tick < 20; tick++) teller.update(0.1, { isBusy: tick < 5 || tick === 6, isResting: tick === 7, find: (what, hall) => (hall === 9 ? { is: "ahead" } : what === "scene" ? { is: "stop", at: null } : { is: "lookedAt", at: null }) });
+  expect(said).toEqual(["2010.", "Two pizzas."]);
+});

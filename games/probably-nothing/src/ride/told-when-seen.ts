@@ -48,11 +48,12 @@ export const entriesOf = (lines: readonly RideLines[]): Entry[] =>
   });
 const keyOf = (lines: readonly Line[]): string => voiceKey(...lines[0]!);
 const wasSaid = ({ data }: Told, lines: readonly Line[]): boolean => keyOf(lines) in data.told;
-/** A joke is one once in a game. `say` tells whether it could be said now. */
-export function sayOnlyOnce(told: Told, line: Line, say: (line: Line) => boolean): void {
-  if (wasSaid(told, [line]) || !say(line)) return;
+/** A joke is one once in a game. `say` tells whether it could be said now, and this whether it was. */
+export function sayOnlyOnce(told: Told, line: Line, say: (line: Line) => boolean): boolean {
+  if (wasSaid(told, [line]) || !say(line)) return false;
   told.data.told[keyOf([line])] = told.data.played;
   told.write();
+  return true;
 }
 const subjectOf = ({ hall, about }: RideLines): string => JSON.stringify([hall, about]);
 
@@ -120,7 +121,7 @@ export class ToldWhenSeen {
       if (seen.is !== "lookedAt" || (isRemark ? !mayTell || entry.lookedFor < DWELL : !isQuiet)) continue;
       ready.push({ entry, at: seen.at });
     }
-    const [first] = ready.sort((one, other) => one.entry.lookedFor - other.entry.lookedFor || this.saidAt(one.entry) - this.saidAt(other.entry));
+    const [first] = ready.sort((one, other) => Number(other.entry.kind === "where") - Number(one.entry.kind === "where") || one.entry.lookedFor - other.entry.lookedFor || this.saidAt(one.entry) - this.saidAt(other.entry));
     if (!first) return;
     const { entry, at } = first;
     if (entry.kind === "scene") {

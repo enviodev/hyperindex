@@ -1,4 +1,7 @@
 import { afterAll, expect, test } from "vitest";
+import { entriesOf } from "../../src/ride/told-when-seen.ts";
+import { MORNING, STORY } from "../../src/story/script.ts";
+import { RIDES } from "../../src/together/rides.ts";
 import { spend } from "./spend.ts";
 import { plainGuest } from "./guests.ts";
 import { openWorld, SCREENS } from "./world.ts";
@@ -20,14 +23,18 @@ test.each(KINDS.map((kind) => [kind.name, kind] as const))("somebody %s comes to
   evenings.set(name, { seconds, areVoicesHeard, lines: world.spoken.map(({ line: [who, text] }) => `${who}: ${text}`) });
   expect({ ended, errors }).toEqual({ ended: "good", errors: [] });
 });
-/** Of what the shortest-spoken evening told, how much all others told as well. The rest are hints, and what depends on what is in a hand. */
-const SAME_STORY = 0.9;
-test("all of them were told the same story", () => {
-  const all = [...evenings.values()].map(({ lines }) => lines);
-  const told = all[0]!.filter((line) => all.every((lines) => lines.includes(line)));
-  const inOrder = (lines: string[]) => [...new Set(lines.filter((line) => told.includes(line)))];
-  expect(told.length / Math.min(...all.map(({ length }) => length))).toBeGreaterThan(SAME_STORY);
-  expect(Object.fromEntries([...evenings].map(([name, { lines }]) => [name, inOrder(lines)]))).toEqual(Object.fromEntries([...evenings.keys()].map((name) => [name, inOrder(all[0]!)])));
+/** Whatever is told without anybody having asked for it: whoever hides in here has missed a part of the story. */
+const STORY_LINES = RIDES.flatMap((ride) => entriesOf(ride === "morning" ? MORNING.ride : STORY[ride].ride)).filter(({ kind }) => kind !== "remark").flatMap(({ lines }) => lines.map(([who, text]) => `${who}: ${text}`));
+test("all of them were told the whole story, whether they hear it or read it, and in the same order", () => {
+  const missing = (lines: string[]) => STORY_LINES.filter((line) => !lines.includes(line));
+  const inOrder = (lines: string[]) => [...new Set(lines.filter((line) => STORY_LINES.includes(line)))];
+  const wanted = Object.fromEntries([...evenings.keys()].map((name) => [name, { missing: [], inOrder: STORY_LINES }]));
+  expect(Object.fromEntries([...evenings].map(([name, { lines }]) => [name, { missing: missing(lines), inOrder: inOrder(lines) }]))).toEqual(wanted);
+});
+/** Seconds. Whoever reads mustn't hurry, and shouldn't sit there for much longer than whoever listens. */
+const LONGEST = { heard: 1255, read: 1240 };
+test("nobody's evening gets out of hand", () => {
+  expect([...evenings].filter(([, { seconds, areVoicesHeard }]) => seconds > LONGEST[areVoicesHeard ? "heard" : "read"]).map(([name, { seconds }]) => `${name}: ${Math.round(seconds)} s`)).toEqual([]);
 });
 /** The same evening, drawn less often. Under 20 pictures a second everything in the game is slower: see `Game.frame`. */
 test("it takes as long at 20 pictures a second as at 60", async () => {

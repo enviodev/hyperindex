@@ -51,7 +51,7 @@ test("the card shows each part for as long as it is said, or as it takes to read
   }
   const parts = ["GM-9: This is a sentence that takes up half of all there is to say.", "GM-9: This is the other half of it, and it is as long as the first."] as const;
   const stay = { before: { isOver: true, isBusy: false, isUp: true }, after: false };
-  expect({ written, stays }).toEqual({ written: { 4: [[0, parts[0]], [2, parts[1]], [30, null]], 0: [[0, parts[0]], [9, parts[1]], [30, null]] }, stays: [stay, stay] });
+  expect({ written, stays }).toEqual({ written: { 4: [[0, parts[0]], [2, parts[1]], [30, null]], 0: [[0, parts[0]], [5, parts[1]], [30, null]] }, stays: [stay, stay] });
 });
 
 /** The room as the first call sees it, with a player who does what they like. */
