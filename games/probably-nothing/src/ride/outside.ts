@@ -58,6 +58,8 @@ const PLAQUE = { x: -6.1, y: 2.1, z: -15.9, turn: 1.2 } as const;
 const BOARD_VIEW = { width: 3.2, height: 2.4 } as const;
 /** How bright the lamp is before anybody has answered, and in the light of everybody's lamps. */
 const BRIGHT = { lamp: [0.5, 4.4], glow: [0, 0.12] } as const;
+/** How far up the lid is when what is in the den is heard outside. */
+const LETS_SOUND_OUT = 0.05;
 /** What the sun adds once nobody stands before it. */
 const SUN = 1.7;
 /** How far the lid opens, and where the sun stands then, in degrees to the right of straight ahead: behind whoever looks over the wall. */
@@ -169,6 +171,7 @@ export class Outside implements Ending {
     const { scene, tunnel, daylight, services: { audio, gfx, save } } = ride;
     const { room, track, front, stands, board: face, row, giant, troupe } = this.made;
     const mouth = tunnel.endZ;
+    audio.prepareRooms("den", "denWithoutRoof");
     room.group.position.z = mouth;
     front.position.z = mouth - 0.16;
     front.rotation.y = Math.PI;
@@ -240,7 +243,8 @@ export class Outside implements Ending {
     for (const object of [room.group, front]) object.visible = after > -60;
     giant.update(ride, dt);
     this.light(ride, inside, dt);
-    audio.setSpace(1 - inside * 0.8);
+    // From the mouth of the tunnel on it is a room, and once the lid is up there is only the wood to answer.
+    if (after > 0) audio.setRoom(this.isOpen && (!giant.isPlaying || giant.moment.lid > LETS_SOUND_OUT) ? "denWithoutRoof" : "den");
     ride.headroom = clamp(after / 8, 0, 1);
     this.machine.update(dt);
     this.nextBox!.update(dt);

@@ -158,6 +158,7 @@ class SteelDoor implements Ending {
     this.glow.position.set(0.9, 1.7, z - 1.2);
     scene.add(this.machine.group, this.glow);
     this.sign.position.set(0, 1.78, z);
+    ride.sounds.willNearDarkHall();
   }
   update(ride: Ride, dt: number): void {
     this.asks?.update(ride, dt);
@@ -169,7 +170,8 @@ class SteelDoor implements Ending {
     this.machine.awake = clamp(this.slide, 0, 1);
     this.glow.intensity = 14 * this.machine.awake;
     this.machine.update(dt);
-    if (ride.hallIndex > 24) ride.services.audio.setRigs(0.04);
+    ride.sounds.nearDarkHall(ride.remaining);
+    if (ride.hallIndex > 24) ride.services.audio.setRigs(0.15);
   }
   async arrive(ride: Ride): Promise<void> {
     const { audio, talk } = ride.services;
@@ -205,9 +207,11 @@ class DeepGallery implements Ending {
     this.machine.group.scale.setScalar(1.05);
     this.machine.awake = 1;
     ride.scene.add(this.machine.group);
+    ride.sounds.willNearDarkHall();
   }
-  update(_ride: Ride, dt: number): void {
+  update(ride: Ride, dt: number): void {
     this.machine.update(dt);
+    ride.sounds.nearDarkHall(ride.remaining);
   }
   async arrive(ride: Ride): Promise<void> {
     const { talk, audio } = ride.services;

@@ -5,7 +5,7 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 
 /** Its steps, and how near each is, from 0 to 1. */
 export const STEPS = [{ at: 0, near: 0.15 }, { at: 2.8, near: 0.3 }, { at: 5.6, near: 0.55 }, { at: 8.4, near: 0.9 }] as const;
-const STEPS_AWAY = [{ at: 46.6, near: 0.5 }, { at: 49.4, near: 0.3 }, { at: 52.2, near: 0.15 }] as const;
+export const STEPS_AWAY = [{ at: 46.6, near: 0.55 }, { at: 49.4, near: 0.3 }, { at: 52.2, near: 0.15 }] as const;
 /** GM-9 says what it is. */
 export const SAYS_AT = 6.2;
 /** The finger is at the end of the row and doesn't move until everybody holds a light on it. */

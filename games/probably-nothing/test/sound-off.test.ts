@@ -19,7 +19,7 @@ const recording = (audio: GameAudio, seconds: number): AudioBuffer => {
   return buffer;
 };
 /** Neither a sound nor a volume. */
-const NOT_HEARD = ["constructor", "update", "wake", "stop", "setVolume", "gateMusic", "hushMusic", "setSpace", "setHash", "voiceLoudness"];
+const NOT_HEARD = ["constructor", "update", "wake", "stop", "setVolume", "gateMusic", "hushMusic", "setRoom", "prepareRooms", "setQuiet", "setHash", "voiceLoudness"];
 const source = readFileSync(new URL("../src/engine/audio.ts", import.meta.url), "utf8");
 const isPrivate = (name: string) => new RegExp(`^  private (async )?${name}\\(`, "m").test(source);
 /** All that others can call, so a new one is in here by itself. Those that can't do with a 1 for everything say what they need. */
@@ -88,7 +88,7 @@ test.skipIf(whyNothingIsHeard)("with everything turned down there is nothing to 
   const heard = await hear(GameAudio, calls.length * 0.25 + 1, (audio, at) => {
     audio.setVolume(0, 0, 0);
     audio.setHash(HASH);
-    audio.setSpace(1);
+    audio.setRoom("nursery");
     audio.musicBox(1);
     for (const [i, [, call]] of calls.entries()) at(i * 0.25, () => call(audio));
   });
@@ -103,7 +103,7 @@ test.skipIf(whyNothingIsHeard)("each way to turn the music down takes off as muc
   const play = (turnDown: (audio: GameAudio) => void) =>
     hear(GameAudio, end + 7, (audio, at) => {
       audio.setVolume(0.7, 0.8, 0.9);
-      audio.setSpace(1);
+      audio.setRoom("nursery");
       audio.setHash(HASH);
       turnDown(audio);
       for (const [i, song] of SONGS.entries()) at(i * each, () => audio.play(song));
@@ -113,7 +113,7 @@ test.skipIf(whyNothingIsHeard)("each way to turn the music down takes off as muc
   const ways = {
     gate: [0.4, await play((audio) => audio.gateMusic(0.4, 0.01))],
     hush: [0.25, await play((audio) => audio.hushMusic(0.25, 0.01))],
-    duck: [0.42, await play((audio) => void audio.speak(audio.context.createBuffer(1, (end + 1) * RATE, RATE), 0, end, "intercom", 0))],
+    duck: [0.29, await play((audio) => void audio.speak(audio.context.createBuffer(1, (end + 1) * RATE, RATE), 0, end, "intercom", 0))],
   } as const;
   const faults = Object.entries(ways).flatMap(([name, [level, heard]]) => {
     const missing = loudnessOf(heard, 1, end).whole - loudnessOf(plain, 1, end).whole - 20 * Math.log10(level);
