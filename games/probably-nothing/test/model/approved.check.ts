@@ -68,21 +68,26 @@ const seenAs = ({ stops, ...air }: ApprovedRide, { high = 1, bright = 1 }: { hig
   look.light.sum *= bright;
   return { ...air, stops: { ...stops, [STOP]: look } };
 };
+/** That ride as if nobody had ever changed anything on purpose. */
+const atFirst = (): ApprovedRide => {
+  const { changed: _, gone: __, stops, ...air } = approved[RIDE]!;
+  return { ...air, stops: Object.fromEntries(Object.entries(stops).map(([id, { changed: ___, ...look }]) => [id, look])) };
+};
 const told = (written: ApprovedRide, now: ApprovedRide): string[] => unapproved(written, now).map((one) => tell(RIDE, one));
 test("small steps are added up from the first look, and only the stop that is meant is written", () => {
-  const start = approved[RIDE]!, one = seenAs(start, { high: 1.1 }), other = seenAs(start, { high: 1.2 });
+  const start = atFirst(), one = seenAs(start, { high: 1.1 }), other = seenAs(start, { high: 1.2 });
   const once = approve(start, one, STOP, "a little larger"), twice = approve(once, other, STOP, "and larger still");
   expect({ changes: [once, twice].map((ride) => changesIn({ [RIDE]: ride })), first: twice.stops[STOP]!.changed!.first, others: twice.stops["scene 1"] === start.stops["scene 1"], told: [told(start, one).length, told(once, one).length, told(once, other).length] })
     .toEqual({ changes: [["peg scene 3: a little larger"], ["peg scene 3, to be shown to the lead: a little larger Then: and larger still"]], first: start.stops[STOP], others: true, told: [1, 0, 1] });
   expect(() => approve(start, one, STOP, " ")).toThrow("Say in a few words");
 });
 test("whoever approves of one thing doesn't let another slip by", () => {
-  const start = approved[RIDE]!, once = approve(start, seenAs(start, { high: 1.1, bright: 1.05 }), STOP, "a little larger"), again = seenAs(start, { high: 1.1, bright: 1.1 });
+  const start = atFirst(), once = approve(start, seenAs(start, { high: 1.1, bright: 1.05 }), STOP, "a little larger"), again = seenAs(start, { high: 1.1, bright: 1.1 });
   const twice = approve(once, again, STOP, "and a brighter lamp");
   expect([told(once, again), told(twice, again)]).toEqual([[expect.stringMatching(/light at the eye.*\(\+10%\), little by little$/)], []]);
 });
 test("a stop that is taken out leaves its reason", () => {
-  const start = approved[RIDE]!, { [STOP]: _, ...stops } = start.stops, now = { ...start, stops };
+  const start = atFirst(), { [STOP]: _, ...stops } = start.stops, now = { ...start, stops };
   expect([told(start, now), changesIn({ [RIDE]: approve(start, now, STOP, "nobody looked") }), told(approve(start, now, STOP, "nobody looked"), now)])
     .toEqual([["peg scene 3, nobody stops here any more, to be shown to the lead"], ["peg scene 3, where nobody stops any more: nobody looked"], []]);
 });
