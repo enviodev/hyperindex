@@ -72,6 +72,12 @@ check("the television of the wagon has the settings, and the way home", async (g
   await press("Less movement: Yes");
   const standing = await player.look(1);
   await game.picture("settings on the wagon");
+  // With a finger the page is before the whole picture. A mouse has to see it on the glass, past the frame.
+  const covered: string[] = [];
+  if (game.hand === "mouse") for (const { text, x, y } of standing.buttons) {
+    const names = await game.page.evaluate((spot) => window.wholeProbe!.seenAt(spot)?.names ?? [], { x, y });
+    if (names.length > 0) covered.push(`${text}, by the ${names[0]}`);
+  }
   await press("Go on");
   const rolling = await player.rideUntil("the wagon going on", ({ wagon }) => !wagon?.isPaused && (wagon?.speed ?? 0) > 1);
   await game.press("television");
@@ -83,7 +89,7 @@ check("the television of the wagon has the settings, and the way home", async (g
     const { music, isStill, onTheWay } = JSON.parse(localStorage.getItem("probably-nothing-2")!);
     return { music, isStill, onTheWay };
   });
-  expect({ hadSettings: standing.wagon!.isPaused, stood: standing.wagon!.speed < 0.1, ride: rolling.ride, kept }).toEqual({ hadSettings: true, stood: true, ride: "peg", kept: { music: 0, isStill: true, onTheWay: null } });
+  expect({ hadSettings: standing.wagon!.isPaused, stood: standing.wagon!.speed < 0.1, covered, ride: rolling.ride, kept }).toEqual({ covered: [], hadSettings: true, stood: true, ride: "peg", kept: { music: 0, isStill: true, onTheWay: null } });
 }, { save: savedAtHall("peg", 4), drawOneOf: 60 });
 
 check("a page closed in the middle of a ride goes on from there", async (game) => {

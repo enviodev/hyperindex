@@ -19,11 +19,11 @@ check("a new player gets from START to the good ending, in about twenty minutes"
     await player.stopShining();
     const now = await game.state();
     if (now.place === seen.place && now.ride === seen.ride) continue;
-    game.log(`TOOK ${Math.round(now.second - last)} s: ${seen.place} ${seen.ride ?? `before ${now.ride}`}`);
+    game.log(`TOOK ${(now.second - last).toFixed(1)} s: ${seen.place} ${seen.ride ?? `before ${now.ride}`}`);
     last = now.second;
   }
   const end = await game.state();
   const minutes = (end.second - from) / 60;
   game.log(`TOOK ${minutes.toFixed(1)} minutes in all`);
   expect({ cards: end.saved.cards, isShortEnough: minutes <= MOST_MINUTES || minutes }).toEqual({ cards: ["stayed-up"], isShortEnough: true });
-}, { hands: ["mouse"], drawOneOf: 120 });
+}, { drawOneOf: 120 });

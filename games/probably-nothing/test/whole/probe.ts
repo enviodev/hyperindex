@@ -141,8 +141,9 @@ interface PlaceInsides {
   /** The wooden machine that is in the hand, or would be. */
   machine?: { isHeld: boolean } | null;
   console?: { glass: PageOnGlass };
-  /** How far somebody has leant in to the television, 0 to 1. */
+  /** How far somebody has leant in to the television, 0 to 1. In a ride it is the driver's view that leans. */
   lean?: number;
+  view?: { lean: number };
   screen?: { mesh: THREE.Mesh };
   phoneBook?: { isOpen: boolean; lifted: number; page: PageOnGlass; sheet: THREE.Mesh } | null;
 }
@@ -326,7 +327,7 @@ export function openProbe(game: unknown, services: Services): void {
       if (!isWatched || opened !== null || one.isBusy) return [];
       return hooks.map(({ mask: { id } }, i) => buttonAt(`mask ${id}`, board.localToWorld(new THREE.Vector3(layout.pegs[i]!.x, layout.pegs[i]!.y - 0.1 * layout.masks, 0.05))));
     });
-    const { console, lean = 0, screen, phoneBook } = place as unknown as PlaceInsides;
+    const { console, view, lean = view?.lean ?? 0, screen, phoneBook } = place as unknown as PlaceInsides;
     const glass = place instanceof Ride ? place.cart.screen.mesh : screen?.mesh;
     return [
       ...inHand,
