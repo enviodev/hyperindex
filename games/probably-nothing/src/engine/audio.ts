@@ -813,6 +813,8 @@ export class GameAudio {
       line?.stop();
     };
     this.speaking.add(stop);
+    // They make room from the first word on.
+    this.takeWheelsBack();
     return stop;
   }
 

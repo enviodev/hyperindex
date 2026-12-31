@@ -173,6 +173,24 @@ test("on the ride that has the tune of the room, the wheels are on the beat of t
   expect({ late: off.filter((seconds) => seconds > EVEN), many: off.length > 20 }).toEqual({ late: [], many: true });
 }, 30_000);
 
+test("the wheels make room from the first word on, whenever it comes", async () => {
+  const { paper, audio, roll, knocks } = await openPaper();
+  audio.play("bright");
+  roll(3, 4);
+  const beat = 60 / BEATS_A_MINUTE.bright;
+  const words = Array.from({ length: 16 }, () => {
+    const begins = paper.clock.now;
+    const hush = audio.speak(audio.context.createBuffer(1, 6000, 1000), 0, 6, "radio", 0);
+    roll(3, beat);
+    hush();
+    // The quiet after it is over, and it is another moment of another beat.
+    roll(3, 4);
+    return knocks(begins).filter((at) => at < begins + beat).length;
+  });
+  // Two axles in every beat without anybody speaking.
+  expect(words.reduce((sum, many) => sum + many, 0) / 16).toBeLessThanOrEqual(1.2);
+});
+
 test("under a voice, and in the quiet after it, there are half as many, and they go on when the music is silenced", async () => {
   const { paper, audio, roll, knocks } = await openPaper();
   audio.play("bright");
