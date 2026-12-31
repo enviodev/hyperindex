@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { approach, clamp } from "../engine/math.ts";
+import { Spring } from "../engine/spring.ts";
 import { isStill } from "../settings.ts";
 import { board, PAINT, plain, put, turned, Workbench } from "./workshop.ts";
 
@@ -22,7 +23,7 @@ export interface Posing {
 }
 
 /** One number for each thing that moves: radians, metres, and from 0 to 1 for the lids. x is to the player's right, y up, and z to whoever drives. */
-interface Pose {
+export interface Pose {
   turn: number;
   back: number;
   tip: number;
@@ -72,7 +73,20 @@ const REEL = 0.18;
 /** He stands turned to whoever drives, and stays so. */
 const FACES = -0.3;
 const CLAPS_A_SECOND = 2.5;
+const HAND_JOINTS = ["leftX", "leftY", "leftZ", "leftTurn", "rightX", "rightY", "rightZ", "rightTurn"] as const;
 const LID = "#c96325";
+/** Moves in which he has no eyes and no hands for a toy. */
+const TOO_BUSY: readonly Move[] = ["covers", "balances", "looksUp"];
+/** Radians that his pupils look to a side, or up, when they have gone as far as they can. */
+const EYES_REACH = 0.6;
+/** How far his neck gives way when he looks up or down at something, of the angle to it, and at most. */
+const NODS = { share: 0.5, up: 0.19, down: 0.25 };
+/** Radians that his head goes when something hits it, and his aerial. */
+const KNOCKED = { head: 0.2, aerial: 0.5, blinks: 0.2 };
+/** From his feet, before he is made smaller: the middle of what a toy bounces off, and how large it is. The one round his neck, and the one that he speaks out of. */
+const HIT = [{ y: REEL + NECK, radius: 0.13 }, { y: REEL + 0.09, radius: 0.12 }] as const;
+/** From his neck to the top of his head. */
+export const HEAD_TOP = 0.096;
 
 const ball = (radius: number) => plain(new THREE.SphereGeometry(radius, 20, 14));
 const glued = async (id: string, add: (bench: Workbench) => void): Promise<THREE.Group> => {
@@ -134,7 +148,7 @@ async function makeParts(hasReel: boolean) {
 export class Gm9 {
   readonly group = new THREE.Group();
   private readonly lower: THREE.Object3D;
-  private readonly head = new THREE.Group();
+  readonly head = new THREE.Group();
   private readonly aerial: THREE.Object3D;
   private readonly pupils: THREE.Object3D;
   private readonly lids: { half: THREE.Object3D; shut: THREE.Object3D };
@@ -142,7 +156,12 @@ export class Gm9 {
   /** Instead of the hands, while they are flat. */
   private readonly mittens: readonly [THREE.Object3D, THREE.Object3D];
   private readonly arms: readonly [THREE.Object3D, THREE.Object3D];
-  private readonly body = new THREE.Group();
+  /** Everything on him but the reel. It never turns. */
+  readonly body = new THREE.Group();
+  /** What he does with something that was thrown at him, while there is nothing more important. His hands are exactly where this says. */
+  catches: Partial<Pose> | null = null;
+  private readonly knocked = { head: new Spring(3, 0.35), aerial: new Spring(2.4, 0.15) };
+  private shutFor = 0;
   private readonly now: Pose = { ...LISTENS };
   private time = 0;
 
@@ -171,6 +190,29 @@ export class Gm9 {
     this.show();
   }
 
+  /** What a toy bounces off, from where the wagon is. */
+  get hitAt(): { at: THREE.Vector3; radius: number }[] {
+    const { position, scale } = this.group;
+    return HIT.map(({ y, radius }) => ({ at: new THREE.Vector3(0, y, 0).multiply(scale).add(position), radius: radius * scale.x }));
+  }
+  /** Something has hit him: 1 from behind, -1 from where he looks. He blinks, whatever he does. */
+  knock(from: 1 | -1): void {
+    this.blink(KNOCKED.blinks);
+    if (isStill()) return;
+    this.knocked.head.push(from * KNOCKED.head);
+    this.knocked.aerial.push(KNOCKED.aerial);
+  }
+  blink(seconds: number): void {
+    this.shutFor = seconds;
+  }
+  /** How he looks at a point of the space that the wagon is in: his head goes a part of the way, and his eyes the rest of it. */
+  lookingAt(point: THREE.Vector3): Pick<Pose, "turn" | "back" | "eyesX" | "eyesY"> {
+    const { x, y, z } = this.body.worldToLocal(point.clone()).sub(new THREE.Vector3(0, NECK + EYE.y, EYE.z));
+    const [yaw, pitch] = [Math.atan2(x, z), Math.atan2(y, Math.hypot(x, z))];
+    const [turn, back] = [clamp(yaw, -MOST_TURN, MOST_TURN), clamp(-pitch * NODS.share, -NODS.up, NODS.down)];
+    return { turn, back, eyesX: clamp((yaw - turn) / EYES_REACH, -1, 1), eyesY: clamp((pitch + back) / EYES_REACH, -1, 1) };
+  }
+
   /** What each part goes to. */
   static poseOf({ move, glance, shows, isCloser }: Posing): Pose {
     const pose: Pose = { ...LISTENS, ...POSES[move] };
@@ -192,20 +234,29 @@ export class Gm9 {
       goal.leftX -= apart;
       goal.rightX += apart;
     }
-    // It is the only thing on him that swings.
+    const catches = posing.isSpeaking || TOO_BUSY.includes(posing.move) ? null : this.catches;
+    Object.assign(goal, catches);
+    // What is on his head stays there while he speaks.
+    if (this.catches?.aerial !== undefined) goal.aerial = this.catches.aerial;
+    // It is the only thing on him that swings by itself.
     goal.aerial += (goal.turn - now.turn) * 0.8;
     for (const joint of Object.keys(now) as (keyof Pose)[]) now[joint] = stands ? goal[joint] : approach(now[joint], goal[joint], RATES[joint] ?? HAND_RATE, dt);
+    for (const joint of HAND_JOINTS) if (catches && joint in catches) now[joint] = goal[joint];
+    this.shutFor -= dt;
+    this.knocked.head.to(0, dt);
+    this.knocked.aerial.to(0, dt);
     this.lower.scale.setScalar(posing.isSpeaking && !stands ? 1 + Math.sin(this.time * 38) * 0.006 : 1);
     this.show();
   }
 
   private show(): void {
     const { now, head, aerial, pupils, lids, body, hands, mittens, arms } = this;
-    head.rotation.set(now.back, now.turn, now.tip);
-    aerial.rotation.z = now.aerial;
+    head.rotation.set(now.back + this.knocked.head.value, now.turn, now.tip);
+    aerial.rotation.z = now.aerial + this.knocked.aerial.value;
+    const eyelids = this.shutFor > 0 ? 1 : now.lids;
     pupils.position.set(now.eyesX * EYE.travels, now.eyesY * EYE.travels, 0);
-    lids.half.visible = now.lids > 0.25 && now.lids <= 0.75;
-    lids.shut.visible = now.lids > 0.75;
+    lids.half.visible = eyelids > 0.25 && eyelids <= 0.75;
+    lids.shut.visible = eyelids > 0.75;
     body.position.z = now.nearer;
     body.rotation.x = now.lean;
     for (const [i, hand] of hands.entries()) {
@@ -219,6 +270,11 @@ export class Gm9 {
       mitten.rotation.z = hand.rotation.z;
       stretch(arms[i]!, new THREE.Vector3(side * SHOULDER.x, SHOULDER.y, 0), hand.position, side);
     }
+  }
+  /** Radians that his pupils point to the right of straight back, and up, as the wagon has it. */
+  get gaze(): { yaw: number; pitch: number } {
+    const { now, body } = this;
+    return { yaw: body.rotation.y + now.turn + now.eyesX * EYES_REACH, pitch: -now.back + now.eyesY * EYES_REACH };
   }
   /** How far the block that he speaks out of has been turned, and the one with his eyes, in radians. */
   get turned(): { lower: number; upper: number } {

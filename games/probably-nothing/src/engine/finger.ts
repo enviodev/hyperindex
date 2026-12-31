@@ -8,10 +8,16 @@ interface Point {
 }
 /** Pixels that a finger rolls about without going anywhere, and seconds after which it is more than a tap. */
 const STAYS = { pixels: 10, seconds: 0.28 };
+/** It is no longer where it came down. */
+export const hasMoved = (pixels: number): boolean => pixels > STAYS.pixels;
+/** It is there for longer than a tap. */
+export const hasStayed = (seconds: number): boolean => seconds > STAYS.seconds;
 
 /** What a finger that has nothing in it is doing. */
 export class Finger {
   does: "nothing" | "touches" | "slides" | "stays" = "nothing";
+  /** Who has it besides the head. "hands": it may be throwing something, or has done something already and is still on the glass. "button": it is on one, so it only turns the head once it has slid off it. */
+  isFor: "hands" | "button" | null = null;
   private readonly cameDown = { x: 0, y: 0 };
   private seconds = 0;
 
@@ -28,9 +34,9 @@ export class Finger {
     }
     if (this.does === "slides" || this.does === "stays") return;
     this.seconds += dt;
-    const pixels = Math.hypot((at.x - this.cameDown.x) * size.width, (at.y - this.cameDown.y) * size.height) / 2;
-    if (pixels > STAYS.pixels) this.does = "slides";
-    else if (this.seconds > STAYS.seconds) this.does = "stays";
+    if (this.isFor === "hands") return;
+    if (hasMoved(Math.hypot((at.x - this.cameDown.x) * size.width, (at.y - this.cameDown.y) * size.height) / 2)) this.does = "slides";
+    else if (hasStayed(this.seconds) && this.isFor !== "button") this.does = "stays";
   }
 }
 

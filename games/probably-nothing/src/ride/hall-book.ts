@@ -1,7 +1,7 @@
 import { type Fork, FORKS } from "../collapse/forks.ts";
 import { jobsFor } from "../play/jobs/index.ts";
 import { LITTLE_INTO, littlePlace } from "../play/little-things.ts";
-import { spotsFor } from "../play/loose.ts";
+import { type Spot, spotsFor, THE_BALL, TOY_RADIUS } from "../play/loose.ts";
 import { TRAY } from "../play/machines/tray.ts";
 import { BIG_SWITCH, TEMPTING_INTO } from "../play/temptations/where.ts";
 import { RIDE_NOTES } from "../story/notes.ts";
@@ -13,10 +13,11 @@ import { HALL_LENGTH } from "../world/hall-light.ts";
 import { type Bay, bayZ, isAmong, SCENE_BAYS, SHELF_X } from "../world/hall-plan.ts";
 import { STYLES } from "../world/looks.ts";
 import { MIRROR_INTO } from "./dressing-up.ts";
-import { LOOKS } from "./looks-of-rides.ts";
+import { LOOKS, QUIET_RIDES } from "./looks-of-rides.ts";
 import { lyingHalls, LIES } from "./lying-toys.ts";
 import { roomHalls } from "./rooms/index.ts";
 import { sightSpots } from "./sights/index.ts";
+import { stopsOf } from "./stops.ts";
 import { shopsAt } from "./street.ts";
 import type { Tale } from "./tale.ts";
 
@@ -107,7 +108,7 @@ const dust = (hall: number, side: -1 | 1, what: string, { x, y, into }: Record<"
 export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
   genesis: [
     plant(0, -1, 7.4, 0.9),
-    { what: "the red ball", hall: 1, side: -1, into: [2.3, 2.7], x: [0.9, 1.3], y: [0, 0.4], needs: "spot" },
+    { what: "the red ball", hall: 1, side: -1, into: [2.3, 2.7], x: [0.9, 1.3], y: [0, 0.4], needs: "spot", isBuilt: true },
     // Seven tenths of the way from the hole to the floor. Any higher, the scene is in front of it.
     dust(3, 1, "an egg", { x: 0.66, y: 0.78, into: 7.14 }),
     card(6, -1, 2, 3.13),
@@ -174,8 +175,9 @@ const NOTE = { before: 0.75, after: 0.3, x: [0.85, 2.5], y: [0, 2.5] } as const;
 const ENVELOPE_AT: Partial<Record<string, Bay>> = { defi: { side: -1, bay: 3 }, halt: { side: -1, bay: 1 }, weekend: { side: 1, bay: 4 }, locks: { side: -1, bay: 4 } };
 /** Halls with two mugs on the floor, and no print unless there is one as well: `twoMugs` in src/world/looks.ts. */
 const MUGS: Partial<Record<string, { hall: number; hasPrint: boolean }>> = { peg: { hall: 2, hasPrint: true }, morning: { hall: 0, hasPrint: false } };
-/** Metres round the middle of a loose toy. */
-const TOY = 0.2;
+/** Loose toys: enough that there is always one about, and fewer where people lost what they had. */
+const LOOSE_TOYS = { usual: 5, quiet: 2 };
+const RED_BALL = "the red ball";
 
 const nameOf = (side: Side): string => (side === 0 ? "middle" : side === 1 ? "right" : "left");
 const mirrored = ([from, to]: Span): Span => [-to, -from];
@@ -209,11 +211,11 @@ const isRide = (look: string): look is RideId => (RIDES as readonly string[]).in
  * here. A short line of another day has none of it, so its book is empty.
  */
 export function bookOf(look: string, { tale, hashes }: BookOptions = {}): readonly Entry[] {
-  if (!isRide(look)) return hashes ? looseIn([], hashes) : [];
+  if (!isRide(look)) return hashes ? looseIn(look, [], hashes) : [];
   const known = tale ? undefined : books.get(look);
   const book = known ?? withoutToys(look, tale);
   if (!tale) books.set(look, book);
-  return hashes ? inOrder([...book, ...looseIn(book, hashes)]) : book;
+  return hashes ? inOrder([...book, ...looseIn(look, book, hashes, tale)]) : book;
 }
 const inOrder = (entries: Entry[]): Entry[] => entries.sort((one, other) => one.hall - other.hall || one.into[0] - other.into[0]);
 
@@ -281,8 +283,24 @@ function printsOf(look: RideId, scenes: readonly Entry[]): Entry[] {
     ...(mugs ? [entry({ owner: "two mugs", kind: "print", hall: mugs.hall, side: 1, into: [5.2, 6.1], x: [1.55, 2], y: [0, 0.4], needs: "spot" })] : []),
   ];
 }
-const looseIn = (book: readonly Entry[], hashes: readonly string[]): Entry[] =>
-  spotsFor(hashes, (hall) => !isClaimed(book, hall)).map(({ hall, x, z }) => entry({ owner: "a loose toy", kind: "looseToy", hall, side: x < 0 ? -1 : 1, into: around(-z - hall * HALL_LENGTH, TOY), x: around(Math.abs(x), TOY), y: [0, 0.4], needs: "spot" }));
+/** Where there is something lying about to throw. */
+export function looseToysOn(look: string, book: readonly Entry[], hashes: readonly string[], tale?: Tale): readonly Spot[] {
+  const count = QUIET_RIDES.includes(look) ? LOOSE_TOYS.quiet : LOOSE_TOYS.usual;
+  if (!isRide(look)) return spotsFor(hashes, { count, scenes: [], isFree: (place) => isFree(book, place) });
+  const sad = SAD[look] ?? [];
+  const stops = stopsOf(look, tale);
+  const scenes = book.filter(({ kind, side }) => kind === "scene" && side !== 0).flatMap(({ hall, side, into: [from, to] }) => {
+    const stop = stops.find(({ id }) => id === `scene ${hall}`);
+    return stop ? [{ side: side as -1 | 1, z: -hall * HALL_LENGTH - (from + SCENE.before + to - SCENE.after) / 2, stopZ: stop.z }] : [];
+  });
+  const ball = book.find(({ owner }) => owner === RED_BALL);
+  const others = book.filter((one) => one !== ball);
+  const named = ball && { what: RED_BALL, toy: THE_BALL, hall: ball.hall, x: ball.side * (ball.x[0] + ball.x[1]) / 2, z: -ball.hall * HALL_LENGTH - (ball.into[0] + ball.into[1]) / 2 };
+  return spotsFor(hashes, { count, scenes, isFree: (place) => !sad.includes(place.hall) && isFree(others, place), ...(named && { named }) });
+}
+const looseIn = (look: string, book: readonly Entry[], hashes: readonly string[], tale?: Tale): Entry[] =>
+  // Whatever has a name is in the book by it.
+  looseToysOn(look, book, hashes, tale).filter(({ what }) => !what).map(({ hall, x, z }) => entry({ owner: "a loose toy", kind: "looseToy", hall, side: x < 0 ? -1 : 1, into: around(-z - hall * HALL_LENGTH, TOY_RADIUS), x: around(Math.abs(x), TOY_RADIUS), y: [0, 0.4], needs: "spot" }));
 
 // ---- What it answers ----
 

@@ -4,7 +4,7 @@ import type { LevelData } from "../../shared/types.ts";
 import { Console } from "../cabin/console.ts";
 import type { CardId } from "../collapse/cards.ts";
 import { clamp } from "../engine/math.ts";
-import { OneAtATime } from "../engine/one-at-a-time.ts";
+import { AFTER_WORDS, OneAtATime } from "../engine/one-at-a-time.ts";
 import { Life } from "../life/life.ts";
 import { Damage, wheelFor } from "../play/damage.ts";
 import { Duck } from "../play/duck.ts";
@@ -12,7 +12,8 @@ import { type Grip, Hands, type Readable } from "../play/hands.ts";
 import { jobsFor } from "../play/jobs/index.ts";
 import { Souvenir } from "../play/keepsake.ts";
 import { loadLittleThing, type LittleThing } from "../play/little-things.ts";
-import { LooseToys } from "../play/loose.ts";
+import { LooseToys, type Spot as ToySpot } from "../play/loose.ts";
+import { NamesForReaders } from "../play/names-for-readers.ts";
 import { Physics } from "../play/physics.ts";
 import { type Job, Quests } from "../play/quest.ts";
 import { Shelves } from "../play/shelf.ts";
@@ -36,7 +37,8 @@ import { SplashLights } from "../world/splash-lights.ts";
 import { type Hall, type ThingRecord, Tunnel } from "../world/tunnel.ts";
 import { scrapWithPictures } from "../world/workshop.ts";
 import { ByLamp } from "./by-lamp.ts";
-import { type Entry as BookEntry, bookOf, isClaimed, type Kind } from "./hall-book.ts";
+import type { Caught } from "./caught.ts";
+import { type Entry as BookEntry, bookOf, isClaimed, type Kind, looseToysOn } from "./hall-book.ts";
 import { DressingUp } from "./dressing-up.ts";
 import { DriverView } from "./driver-view.ts";
 import type { Ending } from "./endings.ts";
@@ -59,7 +61,7 @@ import { loadPeople, loadSights, sightSides } from "./sights/index.ts";
 import type { Sight } from "./sights/sight.ts";
 import type { Spot } from "./spot.ts";
 import { type Stop, stopsOf, stopsOnTrip } from "./stops.ts";
-import { surroundingsOf } from "./surroundings.ts";
+import { ducksNear, surroundingsOf } from "./surroundings.ts";
 import type { Tale } from "./tale.ts";
 import { entriesOf, type Entry, sayOnlyOnce, type ToldWhenSeen } from "./told-when-seen.ts";
 import { TouchedDucks } from "./touched-ducks.ts";
@@ -76,10 +78,12 @@ const STARTS_AT = 3;
 const CHARGES = { usual: { thing: 0.022, hall: 0.09 }, fast: { thing: 0.004, hall: 0.01 } };
 /** Seconds for which whatever somebody has touched is what there is to look at. */
 const TOUCH_LASTS = 2;
+/** What stirs, how many metres ahead it is then, and how long after the last word. Any nearer, and on an upright phone it is beside the picture. */
+const SHOWS_ITSELF = { id: "the red ball", seconds: 0.5, at: { from: 3, to: 8.5 }, after: AFTER_WORDS.remark };
 /** What GM-9 has to say about a kind of thing, wherever it turns up. */
 const ANYWHERE: readonly RideLines[] = [
-  { hall: 0, about: "approval", lines: BARKS["approval"]! },
-  { hall: 0, about: "approval", lines: BARKS["approvalAgain"]! },
+  { hall: 0, about: "approval", lines: BARKS.approval },
+  { hall: 0, about: "approval", lines: BARKS.approvalAgain },
 ];
 /** Nobody laughs on these, and hardly anything stirs. */
 const isQuietRide = (look: string): boolean => QUIET_RIDES.includes(look) || look === "letters";
@@ -217,7 +221,13 @@ export class Ride implements Place {
   /** Whoever lives beside the line. */
   life!: Life;
   /** For no reason at all. */
-  private looseToys: LooseToys | null = null;
+  looseToys!: LooseToys;
+  toySpots: readonly ToySpot[] = [];
+  /** Seconds. */
+  private silentFor = 0;
+  private readonly names: NamesForReaders;
+  /** What GM-9 does with one that hits him. Null: he only blinks. */
+  caught: Caught | null = null;
   /** What is better left alone. */
   temptations: readonly Temptation[] = [];
   /** Halls that break the look of the ride, for a joke. */
@@ -277,11 +287,12 @@ export class Ride implements Place {
     tunnel.walk([...hallsWith(HAS_PEOPLE)]);
     const ride = new Ride({ book, services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard: { duck, slip, souvenir, oddOne }, trip, tale });
     const cutBefore = tunnel.openings;
+    ride.toySpots = looseToysOn(look, book, level.blocks.map(({ hash }) => hash), tale);
     [ride.life, ride.people] = await Promise.all([Life.load(ride, style), loadPeople(look, services.gfx.quality)]);
     // Where somebody lives the floor has to be clear, so those halls have been built again.
     daylight.moveOpenings(cutBefore, tunnel.openings);
     scene.add(ride.people.group);
-    const [looseToys] = await Promise.all([LooseToys.load({ scene, hands, physics: ride.physics, hashes: level.blocks.map(({ hash }) => hash), isClear: (hall) => !ride.isClaimed(hall) }), ...jobs.map((job) => job.load(ride))]);
+    const [looseToys] = await Promise.all([LooseToys.load({ scene, hands, physics: ride.physics, audio, spots: ride.toySpots, aims: ride.aims }), ...jobs.map((job) => job.load(ride))]);
     ride.looseToys = looseToys;
     if (!trip) [ride.temptations, ride.rooms, ride.littleThing, ride.lyingToys, ride.dressingUp, ride.sights] = await Promise.all([tale ? [] : loadTemptations(look, ride), loadRooms(look, ride), tale ? null : loadLittleThing(look, ride), LyingToy.loadAll(look, ride), DressingUp.load(look, ride, holdingIn(services, { scene, eyes: ride.camera, wordsFrom: "above" })), loadSights(look, ride, tale)]);
     if (tale) ride.goesAlong = await tale.goesAlong(ride);
@@ -331,6 +342,7 @@ export class Ride implements Place {
     this.stops = trip ? stopsOnTrip(trip.lines) : stopsOf(look, tale);
     this.byLamp = new ByLamp(this, { teaches });
     this.screen = new WagonScreen(this);
+    this.names = new NamesForReaders(services.input);
     this.result.records = tunnel.halls.reduce((sum, hall) => sum + hall.records.length, 0);
     const { song, fog } = LOOKS[(trip?.look ?? look) as DaylightChapter];
     scene.fog = new THREE.FogExp2("#2b1a2c", fog);
@@ -358,7 +370,7 @@ export class Ride implements Place {
     this.physics = new Physics({ floorY: 0, halfWidth: tunnel.style.wall, limit: gfx.quality === "low" || input.usesTouch ? 12 : 24 }, surroundingsOf(this));
     this.physics.onImpact = ({ object, body }, speed) => audio.impact(body.mass, speed, object.userData["madeOf"], body.position.x / 4);
     this.shelves = new Shelves({ scene, tunnel, hands });
-    this.shelves.onTug = () => this.teller.answer(BARKS["tug"]!, true);
+    this.shelves.onTug = () => this.teller.answer(BARKS.tug, true);
     this.quests = new Quests({ stage: { hands, talk, brakes: this.brakes, slip: aboard.slip }, wagon: this, jobs, remembers: services.save });
     const { onFinished } = this.quests;
     this.quests.onFinished = (job, byHand) => {
@@ -397,6 +409,24 @@ export class Ride implements Place {
   /** Whether a job, a scene, or something that is better left alone needs this hall, or this side of it, for itself. Everybody else keeps out of it. `0` is the line in the middle, where no scene is. */
   isClaimed(hall: number, side?: -1 | 0 | 1): boolean {
     return isClaimed(this.book, hall, side);
+  }
+  /** People lost what they had here, or somebody is being robbed: no jokes. */
+  get isQuiet(): boolean {
+    return isQuietRide(this.chapterLook);
+  }
+  /** What a toy can be thrown at, in line space. */
+  private get aims(): Parameters<typeof LooseToys.load>[0]["aims"] {
+    const { cart: { wagon: { gm9 } }, hands, controls } = this;
+    return {
+      ducks: () => ducksNear(this).map(({ at }) => at),
+      things: () => this.tunnel.halls.slice(this.hallIndex, this.hallIndex + 2).flatMap(({ records }) => records.map(({ position }) => position)),
+      aboard: () => {
+        const { at, radius } = gm9.hitAt[0]!;
+        // At the top of his head: the television stands before the rest of him.
+        return at.add(new THREE.Vector3(0, radius, this.z));
+      },
+      isOnAboard: () => hands.isOnBox(controls["gm9"]!),
+    };
   }
   /** Something is in the hand, or the wagon stands before the mirror: the hands belong to that. */
   get isHolding(): boolean {
@@ -485,6 +515,7 @@ export class Ride implements Place {
     this.onDay?.(null);
     this.onDay = null;
     this.isPaused = false;
+    this.screen.drawAgain();
     this.dressingUp?.hide(false);
     this.services.input.onKey = null;
     this.services.input.releaseAll();
@@ -607,6 +638,7 @@ export class Ride implements Place {
 
   update(dt: number): void {
     this.hands.choose();
+    this.view.touch.isFor = this.hands.fingerIsFor;
     this.cart.wagon.narrow = this.isNarrow;
     this.rolling.update(dt);
     this.view.update(dt);
@@ -635,6 +667,7 @@ export class Ride implements Place {
     // At a job he stands right behind what there is to do.
     this.controls["gm9"]!.enabled = talk.busy || !this.isStanding;
     if (!this.isHolding) this.hands.update(dt);
+    this.names.update(this.isHolding ? null : this.hands.hovered);
     this.quests.update(dt);
     this.referee(dt);
     for (const temptation of this.temptations) temptation.update(dt);
@@ -649,7 +682,8 @@ export class Ride implements Place {
     this.dressingUp?.update(dt);
     this.maskOn.isAtMirror = this.dressingUp?.isBefore === true;
     this.maskOn.update(dt);
-    this.looseToys?.update(dt, this.z);
+    this.showTheBall(dt);
+    this.looseToys.update(dt, this.z);
     this.physics.update(dt, this.z);
     this.life.update(dt);
     this.damage.update(dt, this.speed);
@@ -681,6 +715,15 @@ export class Ride implements Place {
     if (input.justPressed("pause")) this.pause();
   }
 
+  /** The first ball of all jumps up a bit, once, between two pieces of the story. It is the only word about what can be done with toys. */
+  private showTheBall(dt: number): void {
+    const { attention, looseToys, teller, services: { gfx } } = this;
+    const { at, id, seconds, after } = SHOWS_ITSELF;
+    this.silentFor = teller.says ? 0 : this.silentFor + dt;
+    if (gfx.reducedMotion || this.silentFor < after || !looseToys.isUntouched(id)) return;
+    const ahead = this.z - looseToys.placeOf(id)!.z;
+    if (ahead > at.from && ahead < at.to && teller.untilStory > seconds && attention.asks({ kind: "stir", id, seconds, isOnce: true, isLastChance: true, side: -1 })) looseToys.stir(id);
+  }
   /** Tells the referee what goes on, before anybody asks to begin something. */
   private referee(dt: number): void {
     const { attention, hands, teller } = this;
@@ -709,7 +752,8 @@ export class Ride implements Place {
     this.services.input.onKey = null;
     for (const job of this.jobs) job.dispose();
     this.life.dispose();
-    this.looseToys?.dispose();
+    this.looseToys.dispose();
+    this.names.dispose();
     for (const temptation of this.temptations) temptation.dispose();
     for (const room of this.rooms) room.dispose();
     for (const sight of this.sights) sight.dispose();

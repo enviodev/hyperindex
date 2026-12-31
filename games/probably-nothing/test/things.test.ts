@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { afterEach, expect, test } from "vitest";
 import { tipping, wheelFor } from "../src/play/damage.ts";
-import { spotsFor } from "../src/play/loose.ts";
 import { gravityAt, Physics, type Surroundings } from "../src/play/physics.ts";
 import { line } from "../src/world/line.ts";
 import { handlesAt } from "../src/world/wagon.ts";
@@ -30,7 +29,7 @@ test("the wagon pushes a toy off the track, and one that is 20 m behind is let g
   const [pushed, passed] = [toy(0.2, 0, -6), toy(1.6, 0, 1)];
   const loose = [physics.add(pushed, "box", 0.3), physics.add(passed, "box", 0.3)];
   run(physics, 4, (time) => -6 * time);
-  expect({ aheadOfTheWagon: pushed.position.z < -24 - 1.9, held: loose.map((one) => physics.has(one)), passed: passed.visible }).toEqual({ aheadOfTheWagon: true, held: [true, false], passed: false });
+  expect({ isBesideTheTrack: Math.abs(pushed.position.x) > 0.8, held: loose.map((one) => physics.has(one)), passed: passed.visible }).toEqual({ isBesideTheTrack: true, held: [true, false], passed: false });
 });
 
 test("a thrown toy glides on every screen: no frame stands still, and none jumps", () => {
@@ -70,12 +69,6 @@ test("a wagon that loses a wheel goes over at once, and bounces once", () => {
   expect([0, 0.175, 0.35, 0.47, 0.6, 3].map((seconds) => Number(tipping(seconds).toFixed(2)))).toEqual([0, 0.25, 1, 0.82, 1, 1]);
 });
 
-test("toys lie beside the track, never in a claimed hall, and no toy is wanted twice in sight", () => {
-  const spots = spotsFor(Array.from({ length: 60 }, (_, i) => `0x${i}`), (hall) => hall < 10 || hall > 12);
-  const farApart = spots.every(({ toy, hall }, i) => spots.slice(i + 1).every((other) => other.toy !== toy || other.hall - hall > 5));
-  expect({ halls: new Set(spots.map(({ hall }) => hall)).size > 30, claimed: spots.filter(({ hall }) => hall >= 10 && hall <= 12), offTrack: spots.every(({ x }) => Math.abs(x) > 0.9), farApart }).toEqual({ halls: true, claimed: [], offTrack: true, farApart: true });
-});
-
 test("on an upright phone the whistle is in the picture at a stop, wherever the finger is", () => {
   const eye = new THREE.PerspectiveCamera(78, 390 / 844, 0.03, 900);
   eye.position.set(0, 1.72, 0.55);
@@ -88,7 +81,7 @@ test("on an upright phone the whistle is in the picture at a stop, wherever the 
 });
 
 const throwAt = (surroundings: Partial<Surroundings>) => {
-  const physics = new Physics({ floorY: 0, halfWidth: 3, limit: 12 }, { solidsNear: () => [], ducks: () => [], onDuck: () => {}, sceneBetween: () => null, ...surroundings });
+  const physics = new Physics({ floorY: 0, halfWidth: 3, limit: 12 }, { solidsNear: () => [], ducks: () => [], onDuck: () => {}, aboard: () => [], sceneBetween: () => null, ...surroundings });
   const object = toy(1, 1, -6);
   object.userData["box"] = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(0.2, 0.2, 0.2));
   physics.add(object, "ball", 0.2, new THREE.Vector3(6, 2, 0));

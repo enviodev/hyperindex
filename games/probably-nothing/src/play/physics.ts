@@ -1,5 +1,6 @@
 import * as CANNON from "cannon-es";
 import * as THREE from "three";
+import { clamp, lerp } from "../engine/math.ts";
 import { line } from "../world/line.ts";
 
 /** Toys fall like toys: a metre of the game is four centimetres of one, but nobody wants to watch them do it at that speed. */
@@ -11,6 +12,14 @@ const GONE_BEHIND = 20;
 const GONE_BELOW = 4;
 const WALL = 1;
 const WAGON = { halfWidth: 0.68, height: 0.92, front: -1.95, back: 1.76 };
+/** The television stands on it: the middle of it and half of it. It is a little wider than it is, for an upright picture has it further to the left. */
+const TELEVISION = { at: [-0.03, 0.98, -0.87], half: [0.28, 0.16, 0.1] } as const;
+/** Metres ahead of the wagon in which whatever lies on the line rolls aside, how fast, and how far from the middle it is out of the way. */
+const ASIDE = { ahead: 1.1, speed: 1.4, clear: 0.95 };
+/** How much a toy is held back by the air, and by the floor once it has been there for so many seconds. Whatever is as slow as that by then lies still: nothing rolls about for ever, not even downhill. */
+const DAMPING = { inTheAir: 0.12, onTheFloor: 0.99, within: 2.5, liesFrom: 0.45 };
+/** Metres a second that it gets from one step to the next if somebody has pushed it again. */
+const PUSHED = 0.5;
 
 /** Something that can be pushed, and where it has got to. Line space, like everything. */
 export interface Loose {
@@ -20,6 +29,20 @@ export interface Loose {
 /** From the middle of a body to where its object is placed, which is mostly on the ground under it. */
 interface Known extends Loose {
   offset: THREE.Vector3;
+  /** Metres from its middle to its nearest side. */
+  radius: number;
+  /** Seconds since it first touched something. Null: it flies. */
+  landed: number | null;
+  /** Metres a second at the end of the last step. */
+  speed: number;
+}
+/** Somebody or something on the wagon that a toy can be thrown at. */
+export interface Aboard {
+  /** From where the wagon is. */
+  at: THREE.Vector3;
+  radius: number;
+  /** A toy has flown against it, this fast. Whoever wants it may take it out of the physics here. */
+  onHit(loose: Loose, speed: number): void;
 }
 
 /** Something that stands where it is, and that toys bounce off. */
@@ -36,12 +59,15 @@ export interface Surroundings {
   /** Those who are near enough to be hit. */
   ducks(): readonly { id: number; at: THREE.Vector3; radius: number }[];
   onDuck(id: number): void;
+  aboard(): readonly Aboard[];
   /** The first thing of a scene on the way from one place to another. */
   sceneBetween(from: THREE.Vector3, to: THREE.Vector3): { at: THREE.Vector3; normal: THREE.Vector3 } | null;
 }
+/** Metres from its middle in which the wagon can touch something. */
+const NEAR_WAGON = 3;
 /** Metres that the wagon goes before it looks round again for what stands about. */
 const SOLIDS_FOR = 6;
-const NOTHING_AROUND: Surroundings = { solidsNear: () => [], ducks: () => [], onDuck: () => {}, sceneBetween: () => null };
+const NOTHING_AROUND: Surroundings = { solidsNear: () => [], ducks: () => [], onDuck: () => {}, aboard: () => [], sceneBetween: () => null };
 /** Metres a second from which on it is a knock, and no longer only leaning on something. */
 const KNOCKS_FROM = 0.8;
 /** Metres a second from which on a toy could get through the side of a thing between two steps. */
@@ -49,6 +75,12 @@ const FLIES_FROM = 0.6;
 /** The share of its speed that a toy keeps when it comes off something in a scene: away from it, and along it. */
 const BOUNCE = { away: 0.35, along: 0.8 };
 
+/** How fast something has to leave to be there after so many seconds, as slowed down by the air as everything here. */
+export function throwTo(from: THREE.Vector3, to: THREE.Vector3, seconds: number): THREE.Vector3 {
+  const slows = -Math.log(1 - DAMPING.inTheAir);
+  const goes = (1 - Math.exp(-slows * seconds)) / slows;
+  return to.clone().sub(from).addScaledVector(gravityAt(from.z), -(seconds - goes) / slows).divideScalar(goes);
+}
 /** Which way is down at a place on the line. */
 export function gravityAt(z: number, into = new THREE.Vector3()): THREE.Vector3 {
   return into.set(0, -GRAVITY, 0).applyQuaternion(line.at(z).turn.invert());
@@ -58,6 +90,8 @@ export function gravityAt(z: number, into = new THREE.Vector3()): THREE.Vector3 
 export class Physics {
   private readonly world = new CANNON.World({ gravity: new CANNON.Vec3(0, 0, 0), allowSleep: true });
   private readonly wagon = new CANNON.Body({ type: CANNON.Body.KINEMATIC, shape: new CANNON.Box(new CANNON.Vec3(WAGON.halfWidth, WAGON.height / 2, (WAGON.back - WAGON.front) / 2)) });
+  /** Where the wagon was at the end of the last step. */
+  private wagonWas = 0;
   private readonly walls: CANNON.Body[];
   private readonly loose: Known[] = [];
   private readonly room: { floorY: number; halfWidth: number; limit: 24 | 12 };
@@ -80,6 +114,8 @@ export class Physics {
     floor.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     floor.position.y = room.floorY;
     this.walls = [-1, 1].map((side) => new CANNON.Body({ mass: 0, shape: new CANNON.Box(new CANNON.Vec3(WALL, 4, 400)), position: new CANNON.Vec3(side * (room.halfWidth + WALL), 4, -300) }));
+    const { at: [x, y, z], half } = TELEVISION;
+    this.wagon.addShape(new CANNON.Box(new CANNON.Vec3(...half)), new CANNON.Vec3(x, y - WAGON.height / 2, z - (WAGON.front + WAGON.back) / 2));
     for (const body of [floor, ...this.walls, this.wagon]) this.world.addBody(body);
   }
 
@@ -87,9 +123,9 @@ export class Physics {
   add(object: THREE.Object3D, shape: "box" | "ball", mass: number, kick?: THREE.Vector3): Loose {
     while (this.loose.length >= this.room.limit) this.remove(this.loose[0]!);
     const { middle, half } = this.measure(object);
-    const body = new CANNON.Body({ mass, linearDamping: 0.12, angularDamping: shape === "ball" ? 0.35 : 0.2, allowSleep: true, sleepSpeedLimit: 0.15, sleepTimeLimit: 1 });
+    const body = new CANNON.Body({ mass, linearDamping: DAMPING.inTheAir, angularDamping: shape === "ball" ? 0.35 : 0.2, allowSleep: true, sleepSpeedLimit: 0.15, sleepTimeLimit: 1 });
     body.addShape(shape === "ball" ? new CANNON.Sphere((half.x + half.y + half.z) / 3) : new CANNON.Box(new CANNON.Vec3(half.x, half.y, half.z)));
-    const loose: Known = { object, body, offset: middle.negate() };
+    const loose: Known = { object, body, offset: middle.negate(), radius: Math.min(half.x, half.y, half.z), landed: null, speed: 0 };
     body.quaternion.set(...object.quaternion.toArray());
     const at = object.position.clone().sub(loose.offset.clone().applyQuaternion(object.quaternion));
     body.position.set(at.x, at.y, at.z);
@@ -104,6 +140,7 @@ export class Physics {
     }
     body.addEventListener("collide", ({ contact, body: other }: { contact: CANNON.ContactEquation; body: CANNON.Body }) => {
       const speed = Math.abs(contact.getImpactVelocityAlongNormal());
+      loose.landed ??= 0;
       this.onImpact?.(loose, speed);
       if (speed > KNOCKS_FROM) this.knocked.get(other)?.();
     });
@@ -169,6 +206,61 @@ export class Physics {
     if (known) this.onImpact?.(known, -into);
   }
 
+  /** Whoever stands on the wagon moves with it, and is small: so a toy that flies feels ahead for them, too. */
+  private bounceOffAboard(known: Known, aboard: readonly Aboard[], wagonZ: number, speed: number): void {
+    const { body, radius } = known;
+    const [from, to] = [new THREE.Vector3(...body.previousPosition.toArray()), new THREE.Vector3(...body.position.toArray())];
+    // As whoever rides along sees it.
+    from.z -= this.wagonWas;
+    to.z -= wagonZ;
+    for (const { at, radius: large, onHit } of aboard) {
+      const reach = large + radius;
+      const nearest = new THREE.Line3(from, to).closestPointToPoint(at, true, new THREE.Vector3());
+      if (nearest.distanceTo(at) >= reach) continue;
+      const normal = (from.distanceTo(at) >= reach ? touchesFrom(from, to, at, reach) : nearest.clone()).sub(at);
+      if (normal.lengthSq() < 1e-9) normal.set(0, 1, 0);
+      normal.normalize();
+      const velocity = new THREE.Vector3(body.velocity.x, body.velocity.y, body.velocity.z - speed);
+      const into = velocity.dot(normal);
+      to.copy(at).addScaledVector(normal, reach + 1e-3);
+      body.position.set(to.x, to.y, to.z + wagonZ);
+      if (into >= 0) continue;
+      velocity.addScaledVector(normal, -into).multiplyScalar(BOUNCE.along).addScaledVector(normal, -into * BOUNCE.away);
+      body.velocity.set(velocity.x, velocity.y, velocity.z + speed);
+      known.landed ??= 0;
+      this.onImpact?.(known, -into);
+      onHit(known, -into);
+      if (!this.has(known)) return;
+    }
+  }
+  /** Nothing stays on the wagon or on the line before it, where it would be in the way of whoever drives. */
+  private rollAside({ body, radius }: Known, wagonZ: number, speed: number): void {
+    const { x, y, z } = body.position;
+    const [ahead, isSlow] = [wagonZ + WAGON.front - z, body.velocity.length() < ASIDE.speed + Math.abs(speed)];
+    const isOnTop = y > this.room.floorY + WAGON.height && ahead < 0 && z < wagonZ + WAGON.back + radius && Math.abs(x) < WAGON.halfWidth + radius;
+    const isBefore = speed < 0 && y < this.room.floorY + 0.5 && ahead >= -radius && ahead < ASIDE.ahead && Math.abs(x) < ASIDE.clear;
+    if (!isSlow || !(isOnTop ? this.touchesSomething(body) : isBefore)) return;
+    body.wakeUp();
+    body.velocity.x = (x < 0 ? -1 : 1) * ASIDE.speed;
+  }
+  private touchesSomething(body: CANNON.Body, fits: (other: CANNON.Body) => boolean = () => true): boolean {
+    return this.world.contacts.some(({ bi, bj }) => (bi === body && fits(bj)) || (bj === body && fits(bi)));
+  }
+  /** It rolls out, and lies still. */
+  private settle(known: Known): void {
+    const { body } = known;
+    const speed = body.velocity.length();
+    const isPushed = speed > known.speed + PUSHED;
+    known.speed = speed;
+    if (known.landed === null) return;
+    known.landed = isPushed ? 0 : known.landed + STEP;
+    const share = clamp(known.landed / DAMPING.within, 0, 1);
+    body.linearDamping = body.angularDamping = lerp(0.35, DAMPING.onTheFloor, share);
+    // Whoever it lies on may walk away.
+    if (this.ducks.length > 0 && this.touchesSomething(body, (other) => this.ducks.some((duck) => duck.body === other))) body.wakeUp();
+    else if (share === 1 && speed < DAMPING.liesFrom && this.touchesSomething(body)) body.sleep();
+  }
+
   /** How big an object is, and where its middle is, before it is turned. Things without a shape of their own say so in `userData.box`. */
   private measure(object: THREE.Object3D): { middle: THREE.Vector3; half: THREE.Vector3 } {
     const box = new THREE.Box3();
@@ -208,19 +300,29 @@ export class Physics {
     this.placeDucks();
     this.owed = Math.min(this.owed + dt, STEP * MOST_STEPS);
     const force = new THREE.Vector3();
+    const aboard = this.loose.some(({ body }) => body.sleepState !== CANNON.Body.SLEEPING && Math.abs(body.position.z - middle) < NEAR_WAGON) ? this.around.aboard() : [];
     while (this.owed > 0) {
       this.owed -= STEP;
       this.wagon.position.set(0, this.room.floorY + WAGON.height / 2, middle - speed * this.owed);
       for (const { body } of this.loose) {
         if (body.sleepState === CANNON.Body.SLEEPING) {
-          if (Math.abs(body.position.z - middle) < 3 && speed !== 0) body.wakeUp();
+          if (speed !== 0 && Math.abs(body.position.z - middle) < NEAR_WAGON && Math.abs(body.position.x) < WAGON.halfWidth + body.boundingRadius) body.wakeUp();
           else continue;
         }
         gravityAt(body.position.z, force).multiplyScalar(body.mass);
         body.force.set(body.force.x + force.x, body.force.y + force.y, body.force.z + force.z);
       }
       this.world.step(STEP);
-      for (const { body } of this.loose) this.bounceOffScene(body);
+      const origin = middle - speed * this.owed - (WAGON.front + WAGON.back) / 2;
+      for (const known of [...this.loose]) {
+        if (known.body.sleepState === CANNON.Body.SLEEPING) continue;
+        this.bounceOffScene(known.body);
+        this.settle(known);
+        if (Math.abs(known.body.position.z - middle) > NEAR_WAGON) continue;
+        this.rollAside(known, origin, speed);
+        this.bounceOffAboard(known, aboard, origin, speed);
+      }
+      this.wagonWas = origin;
     }
     // Now is somewhere between the last two steps. Drawn where the last one ended, toys stand still on some frames of a quick screen.
     const part = 1 + this.owed / STEP;
@@ -240,4 +342,12 @@ export class Physics {
   strikes(at: THREE.Vector3, radius: number): boolean {
     return this.loose.some(({ body }) => body.velocity.length() > 1.2 && Math.hypot(body.position.x - at.x, body.position.y - at.y, body.position.z - at.z) < radius + 0.15);
   }
+}
+
+/** Where something on its way from one place to another first comes so near to a third. */
+function touchesFrom(from: THREE.Vector3, to: THREE.Vector3, at: THREE.Vector3, reach: number): THREE.Vector3 {
+  const way = to.clone().sub(from);
+  const back = from.clone().sub(at);
+  const [a, b, c] = [way.lengthSq(), back.dot(way), back.lengthSq() - reach * reach];
+  return from.clone().addScaledVector(way, clamp((-b - Math.sqrt(Math.max(0, b * b - a * c))) / a, 0, 1));
 }
