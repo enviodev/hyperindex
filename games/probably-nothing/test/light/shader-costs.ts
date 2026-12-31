@@ -38,18 +38,25 @@ export function finishedText(source: string, defines: Defines = {}, lamps: LampC
 
 const LIBRARY: Readonly<Record<string, keyof typeof THREE.ShaderLib>> = { MeshStandardMaterial: "standard", MeshPhysicalMaterial: "physical", MeshBasicMaterial: "basic", MeshLambertMaterial: "lambert", MeshPhongMaterial: "phong", PointsMaterial: "points", LineBasicMaterial: "basic", SpriteMaterial: "sprite" };
 /** What a material of a scene is drawn with, before anything is put into it. As far as it is about what is read, three says the same before a shader. */
-export function sourceOf(material: THREE.Material): { text: string; defines: Defines; isOurs: boolean } {
+export function sourceOf(material: THREE.Material): { text: string; vertex: string; defines: Defines; isOurs: boolean } {
   const { defines, map, normalMap, side, alphaTest, transparent, fog, alphaToCoverage, flatShading, type } = material as THREE.MeshStandardMaterial;
-  if (material instanceof THREE.ShaderMaterial) return { text: material.fragmentShader, defines: defines as Defines ?? {}, isOurs: true };
+  if (material instanceof THREE.ShaderMaterial) return { text: material.fragmentShader, vertex: material.vertexShader, defines: defines as Defines ?? {}, isOurs: true };
   const kind = LIBRARY[type];
   if (!kind) throw new Error(`Nobody has said here which shader of three a ${type} has.`);
-  const shader = { uniforms: {}, vertexShader: "", fragmentShader: THREE.ShaderLib[kind]!.fragmentShader };
+  const shader = { uniforms: {}, vertexShader: THREE.ShaderLib[kind]!.vertexShader, fragmentShader: THREE.ShaderLib[kind]!.fragmentShader };
   material.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, null as unknown as THREE.WebGLRenderer);
   const maps = Object.entries(material).flatMap(([name, value]) => (value instanceof THREE.Texture ? [[`USE_${name.toUpperCase()}`, true]] : [])), isLit = kind === "standard" || kind === "physical";
-  return { isOurs: false, text: shader.fragmentShader, defines: {
+  return { isOurs: false, text: shader.fragmentShader, vertex: shader.vertexShader, defines: {
     ...(defines as Defines), ...Object.fromEntries(maps), USE_UV: Boolean(map), USE_NORMALMAP_TANGENTSPACE: Boolean(normalMap), USE_SHADOWMAP: true, SHADOWMAP_TYPE_PCF: true, USE_FOG: Boolean(fog), FOG_EXP2: Boolean(fog), DOUBLE_SIDED: side === THREE.DoubleSide,
     USE_ALPHATEST: alphaTest > 0, OPAQUE: !transparent, ALPHA_TO_COVERAGE: alphaToCoverage, FLAT_SHADED: Boolean(flatShading), ...(isLit ? { USE_ENVMAP: true, ENVMAP_TYPE_PMREM: true, ENVMAP_MODE_REFLECTION: true, ENVMAP_MAX_LOD: "8.0", ENVMAP_SIZE: "256.0" } : {}),
   } };
+}
+
+/** What both halves of a shader are given under one name, and take for two things. A graphics card refuses all of it then, and whatever is drawn with it is gone. */
+export function takenForTwoThings({ text, vertex }: { text: string; vertex: string }): string[] {
+  const given = (half: string) => new Map([...withIncludes(half).matchAll(/^\s*(?:uniform|varying)\s+(?:(?:highp|mediump|lowp)\s+)?(\w+)\s+([^;]+);/gm)].flatMap(([, type, names]) => names!.split(",").map((name) => [name.replace(/\[.*/, "").trim(), type!] as const)));
+  const before = given(vertex);
+  return [...given(text)].filter(([name, type]) => (before.get(name) ?? type) !== type).map(([name, type]) => `${name} is a ${before.get(name)} and a ${type}`);
 }
 
 // ---- What it is made of ----
