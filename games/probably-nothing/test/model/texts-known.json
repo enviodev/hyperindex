@@ -709,26 +709,11 @@
   }
  },
  "morning": {
-  "label: 12 seconds": {
-   "too short a time on a computer": 0.53
-  },
-  "label: 8,888": {
-   "too short a time on a computer": 0.53
-  },
   "label: Anybody": {
    "too short a time on a phone": 1.47
   },
-  "label: NEXT BLOCK": {
-   "too small on a computer": 7.35
-  },
-  "label: NEXT PLEASE": {
-   "too short a time on a computer": 0.53
-  },
   "label: Nobody owns it.": {
    "too short a time on a phone": 1.33
-  },
-  "label: POST": {
-   "too short a time on a computer": 0.53
   },
   "label: can read it.": {
    "too short a time on a phone": 1.47
@@ -763,12 +748,12 @@
    "never in the picture on a phone": 0
   },
   "wagon: Put one thing": {
-   "too short a time on a computer": 1.6,
-   "too short a time on a phone": 2.13
+   "too short a time on a computer": 1.37,
+   "too short a time on a phone": 1.63
   },
   "wagon: in the square hole.": {
-   "too short a time on a computer": 1.6,
-   "too short a time on a phone": 2.13
+   "too short a time on a computer": 1.37,
+   "too short a time on a phone": 1.63
   }
  }
 }

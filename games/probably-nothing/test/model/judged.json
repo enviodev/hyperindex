@@ -987,81 +987,40 @@
   "morning": {
     "by mouse": {
       "counts": {
-        "no-jolt": 4728,
-        "no-lurch": 4728,
-        "looks-ahead": 4728,
+        "no-jolt": 4692,
+        "no-lurch": 4692,
+        "looks-ahead": 4692,
         "story-unbroken": 4,
         "quiet": 14,
         "one-voice": 14,
         "calm-lamps": 13,
-        "calm-light": 22,
-        "always-something": 4728,
+        "calm-light": 28,
+        "always-something": 4692,
         "asked-in-time": 1,
         "payoff": 1,
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "no-lurch": {
-          "hall 7: view": {
-            "times": 3,
-            "worst": 2.808
-          }
-        },
-        "quiet": {
-          "hall 7: You didn't have to ask anybody. The next box is always open, for everybody.": {
-            "times": 1,
-            "worst": 0.358
-          },
-          "hall 7: Good morning! Can I help anybody?": {
-            "times": 1,
-            "worst": 0.384
-          },
-          "hall 7: The halls are toys, and nobody has built that computer yet. The years were real.": {
-            "times": 1,
-            "worst": 0.995
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
-        "no-jolt": 4729,
-        "no-lurch": 4729,
-        "looks-ahead": 4729,
+        "no-jolt": 4696,
+        "no-lurch": 4696,
+        "looks-ahead": 4696,
         "story-unbroken": 4,
         "quiet": 14,
         "one-voice": 14,
         "calm-lamps": 13,
-        "calm-light": 22,
+        "calm-light": 29,
         "nothing-left": 1,
-        "always-something": 4729,
+        "always-something": 4696,
         "asked-in-time": 1,
         "payoff": 1,
         "covered": 4,
         "costs": 1
       },
       "known": {
-        "no-lurch": {
-          "hall 7: view": {
-            "times": 3,
-            "worst": 2.808
-          }
-        },
-        "quiet": {
-          "hall 7: You didn't have to ask anybody. The next box is always open, for everybody.": {
-            "times": 1,
-            "worst": 0.358
-          },
-          "hall 7: Good morning! Can I help anybody?": {
-            "times": 1,
-            "worst": 0.384
-          },
-          "hall 7: The halls are toys, and nobody has built that computer yet. The years were real.": {
-            "times": 1,
-            "worst": 0.995
-          }
-        },
         "covered": {
           "hall 0: the scene of hall 1": {
             "times": 1,
@@ -1072,76 +1031,39 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 6164,
-        "no-lurch": 6164,
-        "looks-ahead": 6164,
+        "no-jolt": 6635,
+        "no-lurch": 6635,
+        "looks-ahead": 6635,
         "story-unbroken": 4,
-        "quiet": 17,
-        "one-voice": 17,
+        "quiet": 18,
+        "one-voice": 18,
         "calm-lamps": 13,
-        "calm-light": 22,
+        "calm-light": 28,
         "nothing-left": 1,
-        "always-something": 6164,
+        "always-something": 6635,
         "asked-in-time": 1,
         "costs": 1
       },
-      "known": {
-        "no-lurch": {
-          "hall 7: view": {
-            "times": 3,
-            "worst": 2.808
-          }
-        },
-        "quiet": {
-          "hall 7: Good morning! Can I help anybody?": {
-            "times": 1,
-            "worst": 0.384
-          },
-          "hall 7: The halls are toys, and nobody has built that computer yet. The years were real.": {
-            "times": 1,
-            "worst": 0.995
-          }
-        }
-      }
+      "known": {}
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 5387,
-        "no-lurch": 5387,
-        "looks-ahead": 5387,
+        "no-jolt": 5360,
+        "no-lurch": 5360,
+        "looks-ahead": 5360,
         "story-unbroken": 4,
         "quiet": 20,
         "one-voice": 20,
         "calm-lamps": 13,
-        "calm-light": 19,
+        "calm-light": 27,
         "nothing-left": 1,
-        "always-something": 5387,
+        "always-something": 5360,
         "asked-in-time": 1,
         "payoff": 33,
-        "less-motion": 5387,
+        "less-motion": 5360,
         "costs": 1
       },
       "known": {
-        "no-lurch": {
-          "hall 7: view": {
-            "times": 4,
-            "worst": 2.808
-          }
-        },
-        "quiet": {
-          "hall 7: You didn't have to ask anybody. The next box is always open, for everybody.": {
-            "times": 1,
-            "worst": 0.358
-          },
-          "hall 7: Good morning! Can I help anybody?": {
-            "times": 1,
-            "worst": 0.384
-          },
-          "hall 7: The halls are toys, and nobody has built that computer yet. The years were real.": {
-            "times": 1,
-            "worst": 0.995
-          }
-        },
         "payoff": {
           "hall 0: gm9 (ratchet)": {
             "times": 1,
