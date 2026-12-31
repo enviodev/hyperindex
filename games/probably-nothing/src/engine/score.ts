@@ -55,7 +55,7 @@ export interface Score {
   answersOneIn: number;
   /** Whoever is interrupted in this hall begins again from the first bar, and doesn't go on from there. */
   startsOver?(hall: number): boolean;
-  /** The older songs only leave out their tune while somebody speaks. */
+  /** The older songs hear nobody: they go on, and are only turned down under a voice. */
   listens: boolean;
   /** Of all the scenes that stand in the ride, counted from 1: the one with which its music changes. */
   turnsAtScene?: number;
@@ -77,7 +77,7 @@ const LYDIAN = [0, 2, 4, 6, 7, 9, 11];
 /** Every note that is played in this bar as things are now. */
 export function barOf(score: Score, bar: number, now: Now, harmony = score.harmony(bar, now)): Note[] {
   const ground = score.ground(bar, now, harmony);
-  if (!score.listens) return now.voice === "speaks" ? ground : [...ground, ...score.tune(bar, now, harmony)];
+  if (!score.listens) return [...ground, ...score.tune(bar, now, harmony)];
   if (now.voice === "rests") return ground;
   const middle = score.middle(bar, now, harmony);
   if (now.voice === "speaks") return [...ground, ...middle.filter((_, i) => i % 2 === 0)].map((note) => ({ ...note, volume: note.volume * UNDER_VOICE }));
@@ -360,8 +360,9 @@ export class Band {
   }
 
   /** Call every frame. Hands out what begins before `until`. What a page that stood still has missed is left out, and the beat is where it was. */
-  next(now: number, until: number, hears: Hears): Handed {
+  next(now: number, until: number, around: Hears): Handed {
     const { heard } = this;
+    const hears: Hears = this.score.listens ? around : { ...around, voice: "free" };
     this.heard = hears;
     if (hears.voice === "speaks") this.stopsAfterThis = hears.bandStops ?? false;
     this.ahead = this.ahead.filter((place) => this.startOf(place) >= now - HAIR);
@@ -407,7 +408,6 @@ export class Band {
   private goOnAfterLine(now: number): Silence | null {
     const { score, eighth, place } = this;
     this.tuneRestsUntil = now + TUNE_RESTS;
-    if (!score.listens) return null;
     const linesSinceAnswer = place.linesSinceAnswer + 1;
     if (this.stopsAfterThis && !this.hasStopped) {
       this.hasStopped = true;
@@ -446,7 +446,6 @@ export class Band {
   }
   private voiceNow(answersFrom: number | null): Voice {
     const { voice } = this.heard!;
-    if (!this.score.listens) return voice === "speaks" || this.startOf(this.place) < this.tuneRestsUntil ? "speaks" : "free";
     return answersFrom === null || voice === "speaks" ? voice : "rests";
   }
   private playStep(): Sounding[] {

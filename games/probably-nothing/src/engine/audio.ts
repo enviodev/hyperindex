@@ -42,10 +42,10 @@ const frequency = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 const CRYO_BPM = 84;
 /** Seconds that notes go in ahead of time: longer than any pause of the page that we have measured, on the way and while a place loads. */
 const AHEAD = { onTheWay: 1.2, loading: 4 };
-/** Seconds in which notes go that were in already: of the tune when somebody speaks, and of the ground under it when another song begins. */
+/** Seconds in which notes go that were in already when another song begins: of the tune, and of the ground under it. */
 const TAKEN_BACK_IN = { tune: 0.12, ground: 0.4 };
-/** Seconds after the last word until the tune goes on. */
-const TUNE_RESTS = 0.5;
+/** How loud the song goes on while somebody speaks. */
+const UNDER_A_VOICE = 0.42;
 /** Seconds from the moment that everything is turned down until nothing is worked out any more. */
 const STILL_AFTER = 0.3;
 /** Seconds that the hum takes to join in when it is worked out after somebody wanted to hear it. */
@@ -402,8 +402,8 @@ export class GameAudio {
     this.takeTuneBack();
   }
   /** On the musical box too, or what it was given already would be heard twice. */
-  private takeTuneBack(restsFor = 0): void {
-    for (const part of [this.tune, this.tines]) part.takeBack(TAKEN_BACK_IN.tune, restsFor);
+  private takeTuneBack(): void {
+    for (const part of [this.tune, this.tines]) part.takeBack(TAKEN_BACK_IN.tune);
   }
   /** Fades the music out or in and leaves everything else. For the story. */
   gateMusic(level: number, seconds: number): void {
@@ -439,8 +439,6 @@ export class GameAudio {
     }
     if (!this.eighths) return;
     for (const { step, at } of this.ground.due(currentTime, until)) this.playGround(step, at);
-    // Words come first.
-    if (this.speaking.size > 0) return;
     for (const { step, at } of this.tune.due(currentTime, until)) this.playTune(step, at);
   }
   private degree(degree: number, octave = 0): number {
@@ -565,13 +563,11 @@ export class GameAudio {
     last.connect(panner).connect(this.out("voices", device === "intercom" ? ECHO.intercom : ECHO.voices));
     if (device === "radio") last.connect(this.ear);
     source.start(context.currentTime + 0.04, lead, length + 0.12);
-    if (this.speaking.size === 0) this.takeTuneBack();
-    this.duck.turn(0.42, 0.25);
+    // Words come first, and the song goes on under them.
+    this.duck.turn(UNDER_A_VOICE, 0.25);
     source.onended = () => {
       this.speaking.delete(stop);
-      if (this.speaking.size > 0) return;
-      this.duck.turn(1, 1.2);
-      this.takeTuneBack(TUNE_RESTS);
+      if (this.speaking.size === 0) this.duck.turn(1, 1.2);
     };
     let line: AudioBufferSourceNode | null = null;
     if (device === "telephone" || device === "radio") {

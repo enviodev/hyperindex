@@ -23,7 +23,7 @@ export class RideSounds {
     audio.play(song);
     audio.gateMusic(1, 2);
     audio.setSpace(1);
-    audio.setWind(0.05);
+    audio.setWind(0.0625);
   }
   update(dt: number): void {
     this.sinceRead += dt;

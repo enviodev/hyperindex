@@ -1,7 +1,7 @@
-// The page may stand still while a ride loads or a phone gasps. The tune goes on, and gives way when somebody speaks.
+// The page may stand still while a ride loads or a phone gasps. The tune goes on, and only gets softer when somebody speaks.
 import { expect, test } from "vitest";
 import { GameAudio, type SongId } from "../src/engine/audio.ts";
-import { goOnPaper, hear, onPaper, type Paper, type PaperNode, peakOf, RATE, shareOf, whyNothingIsHeard } from "./heard.ts";
+import { goOnPaper, hear, onPaper, type Paper, type PaperNode, peakOf, RATE, whyNothingIsHeard } from "./heard.ts";
 
 const TEMPO = { bright: 96, silly: 112, grand: 104, grief: 60, engine: 100, uneasy: 72, together: 84 } as const satisfies Partial<Record<SongId, number>>;
 const SONGS = Object.keys(TEMPO) as (keyof typeof TEMPO)[];
@@ -88,71 +88,55 @@ test("after a longer pause the beat is where it was, and nothing is made up for"
 
 /** The tune is made of sines, and the ground under it of anything but. */
 const isOfTheTune = ({ kind, type }: PaperNode) => kind === "Oscillator" && type === "sine";
-/** 60 decibels less: nobody hears it any more. */
-const NOTHING = 10 ** (-60 / 20);
-const GIVES_WAY = 0.15;
 const SPEAKS = 1.5;
 
-test("the tune gives way as soon as somebody speaks, though more than a second of it was planned, and comes back once they have spoken", () => {
+test("the tune goes on under a voice, without a hole and with no note twice, on the musical box too", async () => {
   const faults: string[] = [];
-  let planned = 0;
-  for (const song of SONGS) {
-    for (let phase = 0; phase < PHASES; phase++) {
-      const { paper, audio } = openPaper();
-      const begins = 1 + eighthOf(song) * phase;
-      // The slow songs play two notes in two bars, and then the same again.
-      const goesOnFor = 0.5 + eighthOf(song) * 17;
-      audio.play(song);
-      goOnPaper(paper, audio, begins + SPEAKS + goesOnFor, (at) => at(begins, () => audio.speak(audio.context.createBuffer(1, 2000, 1000), 0, SPEAKS, "radio", 0)));
-      const tune = paper.sources.filter(isOfTheTune);
-      const isHeard = (from: number, to: number) => tune.some((note) => steps(from, to, 0.05).some((second) => second >= note.startsAt! && second < note.stopsAt && shareOf(note, second) > NOTHING));
-      if (tune.some(({ startsAt }) => startsAt! >= begins && startsAt! < begins + SPEAKS)) planned++;
-      if (isHeard(begins + 1 / 30 + GIVES_WAY, begins + SPEAKS)) faults.push(`${song} at ${phase}: goes on over the voice`);
-      if (!isHeard(begins + SPEAKS + 0.5, begins + SPEAKS + goesOnFor)) faults.push(`${song} at ${phase}: doesn't come back`);
-    }
-  }
-  expect({ faults, wereNotesTakenBack: planned > (SONGS.length * PHASES) / 2 }).toEqual({ faults: [], wereNotesTakenBack: true });
-}, 60_000);
-
-test("the musical box gives way with the tune, and has no note of it twice, however short the word was", async () => {
-  const { paper, audio } = openPaper();
-  await audio.whenToysSound;
-  audio.musicBox(1);
-  const faults: string[] = [];
-  for (const song of SONGS) {
-    for (let phase = 0; phase < PHASES; phase++) {
-      const [begins, says] = [1 + eighthOf(song) * phase, 0.3];
+  for (const level of [0, 1]) {
+    const { paper, audio } = openPaper();
+    await audio.whenToysSound;
+    audio.musicBox(level);
+    const sung = (song: SongId, speaksAt: number | null) => {
       const from = paper.clock.now;
       paper.sources.length = 0;
       audio.play(song);
-      goOnPaper(paper, audio, begins + 1 + eighthOf(song) * 17, (at) => at(begins, () => audio.speak(audio.context.createBuffer(1, 1000, 1000), 0, says, "intercom", 0)));
-      const isTine = ({ kind, stopsAt }: PaperNode) => kind === "BufferSource" && stopsAt === Infinity;
-      const heard = paper.sources.filter((note) => isTine(note) && shareOf(note, note.startsAt! + 0.001) > NOTHING).map(({ startsAt }) => startsAt! - from);
-      if (heard.length === 0) faults.push(`${song} at ${phase}: silent`);
-      if (new Set(heard.map((second) => second.toFixed(3))).size < heard.length) faults.push(`${song} at ${phase}: some twice`);
-      if (heard.some((second) => second > begins + 1 / 30 + GIVES_WAY && second < begins + says)) faults.push(`${song} at ${phase}: goes on over the voice`);
+      const voices = new Set<PaperNode>();
+      goOnPaper(paper, audio, 7, (at) => {
+        if (speaksAt !== null) at(speaksAt, () => {
+          const before = new Set(paper.sources);
+          audio.speak(audio.context.createBuffer(1, 2000, 1000), 0, SPEAKS, "intercom", 0);
+          for (const node of paper.sources) if (!before.has(node)) voices.add(node);
+        });
+      });
       audio.stop();
+      // What was in already when the song before this was put away isn't a part of it.
+      return paper.sources.filter((node) => !voices.has(node)).map(({ kind, startsAt }) => ({ kind, at: startsAt! - from })).toSorted((one, other) => one.kind.localeCompare(other.kind) || one.at - other.at);
+    };
+    for (const song of SONGS) for (let phase = 0; phase < PHASES; phase += 3) {
+      const [even, spoken] = [sung(song, null), sung(song, 1 + eighthOf(song) * phase)];
+      if (even.length === 0 || even.length !== spoken.length || even.some(({ kind, at }, i) => kind !== spoken[i]!.kind || Math.abs(at - spoken[i]!.at) > 1e-3)) faults.push(`${song} at ${phase}, musical box ${level}`);
     }
   }
   expect(faults).toEqual([]);
 }, 60_000);
 
-test.skipIf(whyNothingIsHeard)("the tune gives way in what comes out of the speakers", async () => {
+test.skipIf(whyNothingIsHeard)("the song is softer under a voice, and never gone", async () => {
   const each = 4;
-  const heard = await hear(GameAudio, SONGS.length * each, (audio, at) => {
+  const songs = (speaks: boolean) => hear(GameAudio, SONGS.length * each, (audio, at) => {
     audio.setVolume(1, 1, 1);
     audio.setHash(HASH);
     for (const [i, song] of SONGS.entries()) {
       at(i * each, () => audio.play(song));
-      at(i * each + 2, () => audio.speak(audio.context.createBuffer(1, 2 * RATE, RATE), 0, SPEAKS, "intercom", 0));
+      if (speaks) at(i * each + 1.5, () => audio.speak(audio.context.createBuffer(1, 2 * RATE, RATE), 0, SPEAKS, "intercom", 0));
     }
-  }, { isDry: true, without: ["triangle", "sawtooth"] });
-  const faults = SONGS.flatMap((song, i) => {
-    const spoken = i * each + 2 + 1 / 30;
-    const [before, meanwhile] = [peakOf(heard, spoken - 1.6, spoken), peakOf(heard, spoken + GIVES_WAY, spoken + SPEAKS)];
-    return before > -45 && meanwhile < -60 ? [] : [`${song}: ${before.toFixed(0)} dB before, ${meanwhile.toFixed(0)} dB meanwhile`];
+  }, { isDry: true });
+  const [alone, under] = [await songs(false), await songs(true)];
+  const softer = SONGS.map((_, i) => {
+    const [from, to] = [i * each + 2, i * each + 1.5 + SPEAKS];
+    return Math.round(peakOf(under, from, to) - peakOf(alone, from, to));
   });
-  expect(faults).toEqual([]);
+  // 0.42 is 7.5 dB.
+  expect({ softer, wanted: softer.every((decibels) => decibels <= -6 && decibels >= -9) }).toEqual({ softer, wanted: true });
 }, 60_000);
 
 test.skipIf(whyNothingIsHeard)("long after a voice the song is as loud as it was before", async () => {

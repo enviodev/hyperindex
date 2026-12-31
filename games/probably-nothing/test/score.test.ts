@@ -316,12 +316,11 @@ test("a chord is never changed under a bar that has begun", () => {
   expect(faults).toEqual([]);
 });
 
-test("the songs of today leave out their tune from the first word to half a second after the last, and nothing else changes", () => {
+test("the songs of today play what they would have played, whoever speaks", () => {
   const drive: Drive = { halls: [{ starts: 0, seed: HASHES[0]! }], scenes: [], lines: [{ from: 10.4, to: 15.1 }, { from: 30, to: 31 }], stands: [{ from: 12, to: 20 }], seconds: 45 };
   const faults = Object.entries(SONGS_OF_TODAY).filter(([, score]) => {
     const undisturbed = heardOn({ ...drive, lines: [] }, score).notes;
-    const wanted = undisturbed.filter(({ part, starts }) => part !== "tune" || !drive.lines.some(({ from, to }) => starts > from - 0.12 && starts < to + 0.53));
-    return inShort(heardOn(drive, score).notes).join() !== inShort(wanted).join();
+    return inShort(heardOn(drive, score).notes).join() !== inShort(undisturbed).join();
   });
   expect(faults.map(([song]) => song)).toEqual([]);
 });

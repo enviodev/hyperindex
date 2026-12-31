@@ -53,12 +53,12 @@ export class Part {
   due(now: number, until: number): { step: number; at: number }[] {
     return this.beat?.due(now, until) ?? [];
   }
-  /** Everything that is in, and what of it sounds already, is gone in `seconds`. What is due after `restsFor` more can go in again. */
-  takeBack(seconds: number, restsFor = 0): void {
+  /** Everything that is in, and what of it sounds already, is gone in `seconds`. What is due after that can go in again. */
+  takeBack(seconds: number): void {
     const { currentTime } = this.way.context;
     this.way.gain.setValueAtTime(1, currentTime);
     this.way.gain.linearRampToValueAtTime(0, currentTime + seconds);
     this.way = this.newWay();
-    this.beat?.goBackTo(currentTime + seconds + restsFor);
+    this.beat?.goBackTo(currentTime + seconds);
   }
 }
