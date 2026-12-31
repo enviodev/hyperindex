@@ -49,6 +49,15 @@ test("every ride after the first begins with something that was there before it"
   expect(loose.map(([ride]) => ride)).toEqual([]);
 });
 
+/** What a stranger has to have been told by the time that the wagon rolls: who does what, or what it is worth. */
+const TOLD_AT_ONCE: Partial<Record<RideId, RegExp>> = { kitties: /everybody buys/i, defi: /people put money in/i, peg: /always a dollar/i, merge: /computers guess a number/i };
+test("an opening says what people do, and no job begins as if somebody had spoken before it", () => {
+  expect({
+    withoutIt: Object.entries(TOLD_AT_ONCE).filter(([ride, fact]) => !fact.test(opening(ride as RideId).join(" "))).map(([ride]) => ride),
+    halfASentence: Object.values(JOB_LINES as Record<string, JobWords>).map(({ why }) => why).filter((why) => /^(?:But|And|So)\b/.test(why)),
+  }).toEqual({ withoutIt: [], halfASentence: [] });
+});
+
 const DAYS = ["Friday", "Saturday", "Sunday", "Monday"];
 const twice = (said: readonly string[]) => said.filter((one, i) => said.indexOf(one) !== i);
 test("no year and no day of the week is said twice on a ride, and the days come in their order", () => {

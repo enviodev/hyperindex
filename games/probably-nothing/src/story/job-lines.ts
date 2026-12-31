@@ -32,12 +32,12 @@ export const JOB_LINES = {
     evidence: 3,
   },
   "defi-yams": {
-    why: "Nobody works in this shop. A machine sets the price.",
+    why: "A new coin is called the Yam. Put Yams in, and lemons come out.",
     slip: { what: "Hit the yam, and look at the lemons." },
     evidence: 4,
   },
   "jpegs-stamp": {
-    why: "But can't anybody copy a picture?",
+    why: "That picture cost a fortune. Can't anybody just copy it?",
     slip: { what: "Press the stamp on three things." },
     evidence: 5,
   },
@@ -59,7 +59,7 @@ export const JOB_LINES = {
     said: ["gm9", "Nobody was waiting. It says please wait all the same."],
   },
   "letters-bead": {
-    why: "Will anybody find out whose letter this is?",
+    why: "Somebody sends a letter, and it's sealed. Will anybody find out whose?",
     slip: { what: "Push the letter along the wire." },
     evidence: 10,
   },

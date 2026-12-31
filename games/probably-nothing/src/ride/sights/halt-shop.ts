@@ -3,7 +3,7 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { type Person, springs } from "../rooms/people.ts";
 import { HEAD, NECK } from "../../life/bodies.ts";
 import { loadToyModel } from "../../world/toys.ts";
-import { board, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
+import { board, Label, plain, put, Workbench } from "../../world/workshop.ts";
 import { counter, HATCH, shutter } from "./counter.ts";
 import { type At, DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
@@ -148,11 +148,18 @@ export const theHatchShuts = scene({
 });
 
 const ASKS = 8.8;
-/** More than nothing, and not a duck. */
-function threeCoins(): Promise<THREE.Group> {
+/** More than nothing, and not a duck: three dollar notes, held like cards and leaning back. A coin would look like what the ducks stand for here. */
+async function threeNotes(): Promise<THREE.Group> {
   const bench = new Workbench("the price of a duck");
-  for (let i = 0; i < 3; i++) bench.add("gloss", put(turned(0.09, 0.09, 0.03, 20, 0.008), (i - 1) * 0.012, 0.015 + i * 0.031, 0), i === 1 ? "#ffdc74" : "#ffc83d");
-  return bench.glue();
+  for (const i of [-1, 0, 1]) bench.add("matt", put(board(0.25, 0.13, 0.008, 0.003), 0, 0, 0).rotateZ(-i * 0.16).translate(i * 0.02, 0.07 - Math.abs(i) * 0.006, -i * 0.01), i === 0 ? "#cfe3bd" : "#b9d3a6");
+  const notes = await bench.glue();
+  const print = new Label([{ text: "$", size: 230 }], 0.22, 0.105, { background: "#d6e8c5", ink: "#4d7a4f", border: "#7da276" }, 0.25).mesh;
+  // On the one in front.
+  print.position.set(-0.02, 0.064, 0.016);
+  print.rotation.z = 0.16;
+  notes.add(print);
+  notes.rotation.x = -0.35;
+  return new THREE.Group().add(notes);
 }
 /** The same one, years later, and the same ticket, worn soft. Somebody else minds the shop now, and gives back what a duck cost on the day the shop shut. The duck stays on the shelf. Behind them somebody still waits. */
 export const thePriceOfADuck = scene({
@@ -161,7 +168,7 @@ export const thePriceOfADuck = scene({
   touches: { shop: "the clerk stands in the hatch" },
   make: async () => {
     const seat = new Workbench("box to sit on").add("wood", put(board(0.44, 0.16, 0.38, 0.03), 0, 0.08, 0));
-    const [shop, bird, box, price] = await Promise.all([counter({ wall: "#f0dfb8", trim: "#c79a90" }), duck(DUCK_SIZE), seat.glue(), threeCoins()]);
+    const [shop, bird, box, price] = await Promise.all([counter({ wall: "#f0dfb8", trim: "#c79a90" }), duck(DUCK_SIZE), seat.glue(), threeNotes()]);
     return { shop, bird, box, price, worn: ticket(true), waiting: ticket(true) };
   },
   pose: (stage, { shop, bird, box, price, worn, waiting }, time) => {

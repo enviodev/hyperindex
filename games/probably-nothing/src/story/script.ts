@@ -135,8 +135,9 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ...NOTHING,
     ride: [
       // "The game's popularity in December 2017 congested the Ethereum network" https://en.wikipedia.org/wiki/CryptoKitties (read 30 December 2026)
-      { hall: 1, about: "scene", lines: [["gm9", "December 2017. The notebook has filled up with cartoon cats. Nobody has told the cats."]] },
+      { hall: 1, about: "scene", lines: [["gm9", "December 2017. Everybody buys cartoon cats in the notebook. Nobody has told the cats."]] },
       { hall: 2, about: "scene", lines: [["gm9", "He only wants to send some money. But the box is full of cats, so he has to wait."]] },
+      { hall: 7, about: "scene", lines: [["gm9", "There's no queue any more. And he likes the cats now."]] },
     ],
   },
 
@@ -144,11 +145,11 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ...NOTHING,
     ride: [
       // "aggregated more than $400M worth of DeFi tokens" https://decrypt.co/38653/yampocalypse-now-how-hubris-and-speculation-smashed-the-latest-defi-token (read 30 December 2026)
-      { hall: 0, lines: [["gm9", "August 2020. Now there are machines in the notebook. Put money in, and hope for more."]] },
+      { hall: 0, lines: [["gm9", "August 2020. Now the notebook has machines. People put money in, and hope more comes out."]] },
       { hall: 2, about: [1.85, 1.1, 9.6], lines: [["gm9", "All the prices went down today. He waits under a bucket until it's over."]] },
       { hall: 3, about: [1.85, 1.3, 9.6], lines: [["gm9", "Now they went up. He says he always knew it."]] },
       // "aggregated more than $400M worth of DeFi tokens" https://decrypt.co/38653/yampocalypse-now-how-hubris-and-speculation-smashed-the-latest-defi-token (read 30 December 2026)
-      { hall: 6, about: "scene", lines: [["gm9", "This new coin is called the Yam. By tonight people have brought it millions of dollars."]] },
+      { hall: 6, about: "scene", lines: [["gm9", "By tonight people have brought it millions of dollars."]] },
       { hall: 8, about: "scene", lines: [["gm9", "The next night. The machine makes far too many Yams, and nobody can stop it."]] },
     ],
   },
@@ -168,7 +169,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ...NOTHING,
     ride: [
       // "a so-called stablecoin designed to maintain a value of $1" https://www.nbcnews.com/world/asia/crypto-founder-kwon-sentenced-15-years-prison-40-billion-collapse-rcna248790 (read 30 December 2026)
-      { hall: 1, about: "scene", lines: [["gm9", "Spring 2022. She's saving for a new roof. This coin never jumps, they say."]] },
+      { hall: 1, about: "scene", lines: [["gm9", "Spring 2022. She's saving for a roof. This coin is always a dollar, they say."]] },
       { hall: 6, about: "scene", lines: [["gm9", "Everybody wants their dollar back at once. There's only one small door."]] },
       // "two digital currencies that lost an estimated $40 billion in 2022" https://www.nbcnews.com/world/asia/crypto-founder-kwon-sentenced-15-years-prison-40-billion-collapse-rcna248790 (read 30 December 2026)
       { hall: 7, about: "scene", lines: [["gm9", "About forty billion dollars are gone."], ["gm9", "People who lost their money ask each other: are you all right?"]] },
@@ -179,7 +180,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ...NOTHING,
     ride: [
       // "The Merge was executed on September 15, 2022." https://ethereum.org/roadmap/merge/ (read 30 December 2026)
-      { hall: 0, lines: [["gm9", "September 2022. Computers still guess numbers. The first one right makes the next box."]] },
+      { hall: 0, lines: [["gm9", "September 2022. All those computers guess a number. The first one right makes the next box."]] },
       { hall: 1, about: "scene", lines: [["gm9", "This machine is called Barbara. She has just put the neighbour's lamp out."]] },
       { hall: 6, about: "scene", lines: [["gm9", "They changed how the notebook works, and never switched it off. Nobody dares to breathe yet."]] },
       { hall: 7, about: "scene", lines: [["gm9", "The new way needs hardly any electricity. This computer got slippers."]] },
@@ -198,7 +199,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       // "digital currency claims valued as of FTX's bankruptcy petition date, November 11, 2022" https://www.theblock.co/post/348774 (read 30 December 2026)
       // "from $2.4B to $1.8B" https://www.prnewswire.com/news-releases/ftx-sets-next-distribution-date-and-amends-proposed-disputed-claims-reserve-reduction-302782254.html (read 30 December 2026)
       // Look again before a release in a later year whether others are still waiting.
-      { hall: 7, about: "scene", lines: [["gm9", "After more than two years he gets what his duck cost then. Others are still waiting."]] },
+      { hall: 7, about: "scene", lines: [["gm9", "After more than two years he gets the money it cost then. Others are still waiting."]] },
     ],
   },
 
