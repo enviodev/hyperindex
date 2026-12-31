@@ -38,6 +38,11 @@ test("the lamps go down once and up once, softly, and end where they were", () =
   });
   expect(wrong).toEqual([]);
 });
+test("no lamp comes up while somebody still speaks, unless they go on for ever", () => {
+  const rises = [2, 5, 8, 30].map((line) => shares({ line, isStill: false, goesOnAt: null }).findIndex((halls, i) => i * STEP > 3 && halls[HOLDS_ITS_BREATH]! > KEEPS.here) * STEP);
+  // The line begins after a second. They stay down for 2 s at least and 8 s at most, and are down after 2.5 s.
+  expect(rises.map((second) => Math.round(second * 10) / 10)).toEqual([4.5, 6, 9, 10.5]);
+});
 test("they wait for the last word, but not for ever, and hall after hall comes up again", () => {
   const breath = (lineEndedAt: number | null, since = 0): Breath => ({ since, lineEndedAt, letGoAt: null, isStill: false });
   expect({ rises: [null, 1, 7, 30].map((ended) => risesAt(breath(ended))), after: [6, 7, 8].map((hall) => Number(heldBreath(breath(null, 6.2), hall).toFixed(2))) }).toEqual({ rises: [5.5, 4.5, 7, 10.5], after: [0.73, 0.41, 0.3] });
@@ -57,33 +62,43 @@ async function ride({ isJobDone, isStill, isFast = false }: { isJobDone: boolean
     Reflect.deleteProperty(merge.quests, "current");
   }
   merge.skipTo(6);
+  // Somebody has lit this one long ago.
+  const lit = merge.tunnel.halls[HOLDS_ITS_BREATH]!;
+  merge.tunnel.switchOn(lit);
+  Object.assign(lit, { level: lit.goal, since: 60 });
   if (isFast) Object.defineProperty(merge, "fast", { get: () => true });
   const from = world.sounds.length;
   const heard: string[] = [], colors: string[] = [], swaps: boolean[] = [rigs.off];
   const breaths: number[] = [];
-  let lowest = Infinity;
+  let lowest = Infinity, atSwap: number | null = null, goesOut = false;
+  const levels = merge.tunnel.halls.map(({ level }) => level);
   const count = (list: string[], now: string) => void (list.at(-1) !== now && list.push(now));
   await world.step(merge, 20, () => {
     const { tunnel } = merge;
     breaths.push(tunnel.breath?.(HOLDS_ITS_BREATH) ?? 1);
     count(colors, tunnel.halls[7]!.lit ? tunnel.halls[7]!.color.getHexString() : "out");
-    if (rigs.off !== swaps.at(-1)) swaps.push(rigs.off);
+    if (rigs.off !== swaps.at(-1)) [swaps[swaps.length], atSwap] = [rigs.off, Number(breaths.at(-1)!.toFixed(2))];
     lowest = Math.min(lowest, breaths.at(-1)!);
+    // One that is on only turns white. If it was switched on anew it would begin in the dark.
+    for (const { index, level } of tunnel.halls) {
+      goesOut ||= level < levels[index]! - 0.2;
+      levels[index] = level;
+    }
   });
   heard.push(...world.sounds.slice(from).filter(({ name, given }) => (name === "play" && given[0] === "bright") || name === "powerDown").map(({ name }) => name));
   const spoken = world.spoken.map(({ line }) => line[1]).filter((line) => line.includes("Nobody dares"));
   const isOver = merge.tunnel.breath === null;
   merge.dispose();
-  return { heard, colors, swaps, lowest, end: breaths.at(-1), isOver, spoken: spoken.length };
+  return { heard, colors, swaps, atSwap, goesOut, lowest, end: breaths.at(-1), isOver, spoken: spoken.length };
 }
 test("the machines go to sleep once, at the darkest moment, with one song and one new colour", { timeout: 120_000 }, async () => {
   const told = [];
   for (const isStill of [false, true]) for (const isJobDone of [false, true]) {
-    const { heard, colors, swaps, lowest, end, isOver, spoken } = await ride({ isJobDone, isStill });
-    told.push({ isJobDone, heard, lamps: colors, swaps, lowest: Number(lowest.toFixed(2)), end, isOver, spoken });
+    const { heard, colors, swaps, atSwap, goesOut, lowest, end, isOver, spoken } = await ride({ isJobDone, isStill });
+    told.push({ isJobDone, heard, lamps: colors, swaps, atSwap, goesOut, lowest: Number(lowest.toFixed(2)), end, isOver, spoken });
   }
-  const once = { isJobDone: false, heard: ["play"], lamps: ["out", "fff0d8"], swaps: [false, true], lowest: 0.45, end: 1, isOver: true, spoken: 1 };
-  const already = { ...once, isJobDone: true, heard: [], lamps: ["fff0d8"], swaps: [true] };
+  const once = { isJobDone: false, heard: ["play"], lamps: ["out", "fff0d8"], swaps: [false, true], atSwap: 0.45, goesOut: false, lowest: 0.45, end: 1, isOver: true, spoken: 1 };
+  const already = { ...once, isJobDone: true, heard: [], lamps: ["fff0d8"], swaps: [true], atSwap: null };
   expect(told).toEqual([once, already, once, already]);
 });
 test("a wagon in a hurry changes everything too, and no lamp goes down for it", { timeout: 60_000 }, async () => {

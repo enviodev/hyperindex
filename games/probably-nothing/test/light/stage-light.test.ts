@@ -34,8 +34,8 @@ interface Scene {
 const scenes: Scene[] = [];
 /** How much its lamp adds to things that it isn't for, in L*, at most. */
 const spilt = { onTheOtherWall: 0, threeMetresOn: 0 };
-/** How many lamps would be on at one place of the line, at most. */
-let together = 0;
+/** The most lamps that a ride has. */
+let onARide = 0;
 
 const levelOf = (id: string, name: Scene["name"]): number => STAGE_LEVELS[id as RideId]?.[name] ?? 0;
 /** The light that a scene is in, seen from where the wagon stops for it, on a line that is straight. */
@@ -65,7 +65,7 @@ beforeAll(async () => {
     const ride = await world.ride(id);
     line.lay([]);
     const stops = ride.stops.filter(({ kind }) => kind === "scene");
-    const lamps: number[] = [];
+    let lamps = 0;
     for (const sight of (ride as unknown as Inside).sights) {
       const { group, point: at, hall } = sight, side = at.x < 0 ? -1 : 1;
       const stop = stops.reduce((nearest, one) => (Math.abs(one.z - at.z - 4.4) < Math.abs(nearest.z - at.z - 4.4) ? one : nearest));
@@ -87,13 +87,12 @@ beforeAll(async () => {
       const name: Scene["name"] = `${hall} ${side < 0 ? "left" : "right"}`, level = levelOf(id, name);
       scenes.push({ ride: id, name, before: seen(0), lit: seen(level), rule: ruleFor(id, seen) });
       if (level === 0) continue;
-      lamps.push(at.z);
+      lamps++;
       const adds = (x: number, z: number): number => Math.max(...[0.3, 1.2, 2].map((y) => seen(level, new THREE.Vector3(x, y, z)) - seen(0, new THREE.Vector3(x, y, z))));
       spilt.onTheOtherWall = Math.max(spilt.onTheOtherWall, adds(-side * 1.4, at.z), adds(-side * 2, at.z));
       spilt.threeMetresOn = Math.max(spilt.threeMetresOn, adds(at.x, at.z + 3), adds(at.x, at.z - 3));
     }
-    // Ten metres before it, three after it, and what the lamp takes to go out at full speed.
-    for (const z of lamps) together = Math.max(together, lamps.filter((other) => Math.abs(other - z) < 13 + 6).length);
+    onARide = Math.max(onARide, lamps);
     ride.dispose();
   }
 }, 200_000);
@@ -107,7 +106,7 @@ test("a lamp is as bright as its scene needs, and what was bright has none", () 
   expect(STAGE_LEVELS).toEqual(wanted);
 });
 test("it is for its scene, and no other", () => {
-  expect({ other: spilt.onTheOtherWall < 0.05, beside: spilt.threeMetresOn <= 1.5, together: together <= STAGE.most }).toEqual({ other: true, beside: true, together: true });
+  expect({ other: spilt.onTheOtherWall < 0.05, beside: spilt.threeMetresOn <= 1.5, haveAPlace: onARide <= STAGE.most }).toEqual({ other: true, beside: true, haveAPlace: true });
 });
 
 /** Drives up to the first lamp of a ride, and says how bright it was in each picture. */

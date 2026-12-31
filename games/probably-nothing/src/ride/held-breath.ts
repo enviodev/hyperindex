@@ -37,6 +37,8 @@ export class HeldBreath {
   private readonly breath: Breath;
   /** How many halls it goes through. */
   private readonly halls: number;
+  /** Whatever is said from now on doesn't put them out again. */
+  private rises = false;
   constructor({ halls, isStill }: { halls: number; isStill: boolean }) {
     this.halls = halls;
     this.breath = { since: 0, lineEndedAt: null, letGoAt: null, isStill };
@@ -44,10 +46,9 @@ export class HeldBreath {
   /** `speaks` is whether somebody tells the story, and `goesOn` whether the wagon is somewhere else by now, or in a hurry. */
   update(dt: number, { speaks, goesOn }: { speaks: boolean; goesOn: boolean }): void {
     const { breath } = this;
-    // Whatever is said once the lamps are on their way up doesn't put them out again.
-    const isUp = breath.since >= risesAt(breath);
     breath.since += dt;
-    if (speaks && !isUp) breath.lineEndedAt = breath.since;
+    if (speaks && !this.rises) breath.lineEndedAt = breath.since;
+    else if (breath.since > risesAt(breath)) this.rises = true;
     if (goesOn) breath.letGoAt ??= breath.since - dt;
   }
   at(hall: number): number {

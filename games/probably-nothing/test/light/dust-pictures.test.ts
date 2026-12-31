@@ -19,7 +19,7 @@ const PIXELS = { tall: 85, apart: 2.2 };
 const LIT = 0.35;
 const OFF = 0.1;
 
-const names = DUST_PICTURES.map((picture) => ({ name: `${picture.what} of ${picture.ride}`, picture }));
+const names = DUST_PICTURES.map((picture) => ({ name: `${picture.what} of ${picture.ride}, ${picture.at.into} m into its hall,`, picture }));
 const middleOf = ({ hall, at: { x, y, into } }: DustPicture): THREE.Vector3 => new THREE.Vector3(x, y, -hall * HALL_LENGTH - into);
 
 /** The wagon stands so many metres before it. */
@@ -32,8 +32,7 @@ async function standBefore(picture: DustPicture, away: number, size: Parameters<
   ride.brakes.set("the test", 0);
   await world.step(ride, 3);
   const { uHoles } = (ride as unknown as { dust: { shared: { uHoles: { value: THREE.Vector4[] } } } }).dust.shared;
-  const opening = ride.tunnel.openings.filter(({ hall, side }) => hall === picture.hall && side === picture.side).sort((one, other) => Math.abs(one.z - z) - Math.abs(other.z - z))[0]!;
-  const hole = uHoles.value.findIndex((one) => one.w > 0 && Math.abs(one.x - opening.x) + Math.abs(one.z - opening.z) < 1e-3);
+  const hole = uHoles.value.findIndex(({ x, z: at, w }) => w > 0 && Math.sign(x) === picture.side && Math.abs(at + picture.hall * HALL_LENGTH + picture.hole) < 0.01);
   return { ride, height: size?.size?.height ?? SCREENS.computer.height, hole, camera: world.services.gfx.camera as THREE.PerspectiveCamera };
 }
 /** It is written for dots, which are told what a corner tells them. */

@@ -34,14 +34,20 @@ export interface DustPicture {
   ride: string;
   hall: number;
   side: -1 | 1;
+  /** Metres into its hall of the hole that its light comes through. There may be several on that side. */
+  hole: number;
   at: { x: number; y: number; into: number };
   metres: number;
   strokes: readonly Stroke[];
 }
-/** On the way of the light from the middle of the hole, where nothing stands before them. The egg is about to begin, and two rides later there is a duck. Both halls are among the few in which it is quiet for long enough. */
+/**
+ * On the way of the light from the middle of the hole, where nothing stands before them. The egg is about to begin, and two rides later there is a duck. Both halls are among the few in which it is quiet for long enough.
+ * One with the same name again is another place for it: it comes once, at whichever the wagon is the right way from when it gets quiet.
+ */
 export const DUST_PICTURES: readonly DustPicture[] = [
-  { what: "an egg in the dust", ride: "head", hall: 3, side: 1, at: { x: 1.2, y: 0.83, into: 6.6 }, metres: 0.9, strokes: EGG },
-  { what: "a duck in the dust", ride: "morning", hall: 7, side: -1, at: { x: -0.9, y: 1.09, into: 6.2 }, metres: 0.95, strokes: DUCK },
+  { what: "an egg in the dust", ride: "head", hall: 3, side: 1, hole: 8.45, at: { x: 1.2, y: 0.83, into: 6.6 }, metres: 0.9, strokes: EGG },
+  { what: "a duck in the dust", ride: "morning", hall: 7, side: -1, hole: 5.85, at: { x: -0.9, y: 1.09, into: 6.2 }, metres: 0.95, strokes: DUCK },
+  { what: "a duck in the dust", ride: "morning", hall: 7, side: -1, hole: 5.85, at: { x: -0.9, y: 1.09, into: 3.2 }, metres: 0.95, strokes: DUCK },
 ];
 
 /** So many places along its lines, each as far from the next as any other, in metres from its middle. */

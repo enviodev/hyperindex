@@ -32,7 +32,7 @@ const SECONDS = 1.5;
 export const load: LoadExtra = async (ride, look) => {
   const levels = STAGE_LEVELS[look as RideId];
   if (!levels) return null;
-  // The scenes that need one stand far enough apart that never more than two are lit.
+  // Each has a place of its own in the shader. No ride has more of them than there are places.
   const lamps: { side: -1 | 1; z: number; level: number; share: number }[] = [];
   for (const sight of ride.sights) {
     const { x, z } = sight.pointIn(sight.hall)!, side = x < 0 ? -1 : 1, level = levels[`${sight.hall} ${side < 0 ? "left" : "right"}`];
@@ -45,7 +45,7 @@ export const load: LoadExtra = async (ride, look) => {
         // Whoever rushes past gets no lamp that comes on and goes out in one breath.
         if (!isNear) lamp.share = Math.max(0, lamp.share - dt / SECONDS);
         else if (!ride.fast) lamp.share = Math.min(1, lamp.share + dt / SECONDS);
-        hallLamps.setStage(i % STAGE.most, lamp.side, lamp.z, lamp.level * smoothstep(0, 1, lamp.share));
+        hallLamps.setStage(i, lamp.side, lamp.z, lamp.level * smoothstep(0, 1, lamp.share));
       }
     },
     dispose() {
