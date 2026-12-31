@@ -335,7 +335,8 @@ test("while the halls come down every piece is sent to where it has fallen, and 
 }, 60_000);
 
 test("a lamp that is lit and a tag that is read shine in the next picture, though nobody looked round", async () => {
-  const ride = await world.ride("genesis"), z = middleOf(3), camera = eyeAt(z), hall = ride.tunnel.halls[4]!;
+  // The sun blazes in hall 5. Only there do the strings of lights get brighter with the lamp.
+  const ride = await world.ride("genesis"), z = middleOf(4), camera = eyeAt(z), hall = ride.tunnel.halls[5]!;
   const redOf = (kind: string) => {
     const { count, colors } = (inside(ride).crowds.get(kind) as unknown as Crowd).copies.eye;
     return Array.from({ length: count }, (_, i) => colors!.array[i * 3]!).reduce((sum, red) => sum + red, 0);
