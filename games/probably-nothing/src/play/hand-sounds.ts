@@ -58,8 +58,11 @@ export function tookHandle(audio: HandAudio, madeOf: MadeOf): void {
   const { volume, pitch, below } = STRUCK[madeOf];
   audio.hit?.(madeOf, HANDLE.taken * volume, HANDLE.pitch * pitch, { below });
 }
-/** It has gone all the way, and knocks against whatever holds it. */
-export const handleStopped = (audio: HandAudio, madeOf: MadeOf): void => comeDown(audio, madeOf, 0.2, HANDLE.stopped);
+/** It has gone all the way, and knocks against whatever holds it. A sheet or a cloth has nothing to knock with. */
+export function handleStopped(audio: HandAudio, madeOf: MadeOf): void {
+  if (madeOf === "paper" || madeOf === "felt") tookHandle(audio, madeOf);
+  else comeDown(audio, madeOf, 0.2, HANDLE.stopped);
+}
 export function clicked(audio: HandAudio, click: Click): void {
   if (click === "key") audio.key();
   if (click === "button") audio.pop(BUTTON.pitch, BUTTON.volume);

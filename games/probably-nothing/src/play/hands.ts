@@ -756,10 +756,10 @@ export class Hands {
     this.setOrigin(grip.object, place.copy(this.at).sub(middle));
     this.strayed = Math.max(this.strayed, this.fingerPixels().distanceTo(this.dragFrom));
     if (this.heldFor < SNAPS_AFTER || this.strayed < TAP.pixels) return;
-    const taken = grip.sockets.find((socket) => socket.snapsWithin !== undefined && socket.accepts(grip) && socketPoint(socket, place).add(middle).distanceTo(this.at) < socket.snapsWithin);
-    if (!taken) return;
+    const caughtBy = grip.sockets.find((socket) => socket.snapsWithin !== undefined && socket.accepts(grip) && socketPoint(socket, place).add(middle).distanceTo(this.at) < socket.snapsWithin);
+    if (!caughtBy) return;
     this.held = null;
-    this.fly(grip, taken, new THREE.Vector3(), 0, false);
+    this.fly(grip, caughtBy, new THREE.Vector3(), 0, false);
   }
   /** What is seen on it is on it, and so is a thumb that is on it itself. */
   private rubbedAt(ray: THREE.Ray, on: THREE.Mesh): THREE.Vector3 | null {

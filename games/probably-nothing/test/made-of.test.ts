@@ -2,15 +2,20 @@
 import { globSync, readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { chapterById } from "../shared/chapters.ts";
+import { IndexerToy } from "../src/cabin/indexer-toy.ts";
 import { TodaysMachine } from "../src/cabin/todays-machine.ts";
 import { GameAudio } from "../src/engine/audio.ts";
 import { Input } from "../src/engine/input.ts";
 import { MADE_OF, type MadeOf } from "../src/engine/toy-sounds.ts";
 import { Booths } from "../src/envelope/booths.ts";
-import { type HandAudio, landed, taken } from "../src/play/hand-sounds.ts";
+import { clicked, type HandAudio, landed, taken, tookHandle } from "../src/play/hand-sounds.ts";
 import { type Grip, Hands, type Socket } from "../src/play/hands.ts";
 import { type LittleHost, littleHall, loadLittleThing } from "../src/play/little-things.ts";
 import { FLOOR_OF } from "../src/play/made-of.ts";
+import { BeadMaze } from "../src/play/machines/bead-maze.ts";
+import { CatBox } from "../src/play/machines/cat-box.ts";
+import { DoormanDesk } from "../src/play/machines/doorman-desk.ts";
 import { HelpfulRobot } from "../src/play/machines/helpful-robot.ts";
 import { JackInTheBox } from "../src/play/machines/jack-in-the-box.ts";
 import { KnobPuzzle } from "../src/play/machines/knob-puzzle.ts";
@@ -20,6 +25,7 @@ import type { Machine, MachineSounds } from "../src/play/machines/machine.ts";
 import { MarbleTower } from "../src/play/machines/marble-tower.ts";
 import { PictureStamp } from "../src/play/machines/picture-stamp.ts";
 import { PullAlongDuck } from "../src/play/machines/pull-along-duck.ts";
+import { RolyPoly } from "../src/play/machines/roly-poly.ts";
 import { Scales } from "../src/play/machines/scales.ts";
 import { ShapeSorter } from "../src/play/machines/shape-sorter.ts";
 import { SoonClock } from "../src/play/machines/soon-clock.ts";
@@ -141,16 +147,24 @@ test("a handle knocks where it ends, a button gives, and what answers by itself 
 
 const spare = () => new THREE.Group();
 const QUESTION: Parameters<typeof TodaysMachine.load>[1] = { today: "2026-12-25", shape: "boxesInADay", about: "25 December 2016", ask: "How many?", choices: ["1", "2", "3", "4"].map((word) => ({ word, hint: "No." })), right: 1, number: 2, things: 2, truth: "2 in a day." };
+/** In front of somebody for two seconds, by when all that can be taken is there. */
+const heldUp = <Toy extends TodaysMachine | IndexerToy>(toy: Toy): Toy => {
+  toy.isHeld = true;
+  for (let i = 0; i < 60; i++) {
+    toy.hold(new THREE.PerspectiveCamera(62, 1.5), 1 / 30);
+    toy.update(1 / 30);
+  }
+  return toy;
+};
 const today = async (sounds: MachineSounds) => {
   const machine = await TodaysMachine.load(sounds, QUESTION, { tries: [], count: 1 }, { tried: () => {}, show: async () => TODAY.copied, keep: async () => TODAY.saved });
-  machine.isHeld = true;
-  for (let i = 0; i < 60; i++) {
-    machine.hold(new THREE.PerspectiveCamera(62, 1.5), 1 / 30);
-    machine.update(1 / 30);
-  }
-  return machine;
+  return heldUp(machine);
 };
-const CARRIED: Record<string, (sounds: MachineSounds) => Promise<Machine>> = {
+const indexer = async (sounds: MachineSounds) => {
+  const toy = await IndexerToy.load(sounds, chapterById("kitties")!, { build: () => new Promise<never>(() => {}), answered: () => {}, whyWrong: () => ["gm9", "No."] });
+  return heldUp(toy);
+};
+const HANDLED: Record<string, (sounds: MachineSounds) => Promise<Machine>> = {
   "the ball": (sounds) => MarbleTower.load(sounds),
   "the coin": (sounds) => KnobPuzzle.load(sounds),
   "the battery": (sounds) => LampThatStaysOn.load(sounds),
@@ -161,20 +175,31 @@ const CARRIED: Record<string, (sounds: MachineSounds) => Promise<Machine>> = {
   "the key": (sounds) => HelpfulRobot.load(sounds, false, { lamp: spare(), wheel: spare() }),
   "the envelope": (sounds) => Booths.load(sounds, { onChosen: () => {}, onAsked: () => {} }),
   "today's block": today,
+  "a block of the question": indexer,
+  "the desk's stamp": (sounds) => DoormanDesk.load(sounds, false),
+  "the letter": (sounds) => BeadMaze.load(sounds),
+  "the big coin": (sounds) => RolyPoly.load(sounds),
+  "the lever": (sounds) => CatBox.load(sounds, false),
+  "the crank": (sounds) => JackInTheBox.load(sounds, false),
+  "the duck on a string": (sounds) => PullAlongDuck.load(sounds),
 };
-test("what lands in its place is heard once: the machine adds no knock of its own", async () => {
+/** Every way in which it can come to where it goes, by hand. */
+const waysTo = ({ grips }: Machine) => grips.flatMap((grip) => {
+  if (grip.verb === "press") return [];
+  return grip.verb === "pull" ? [{ where: "its end", comes: () => grip.onDone() }] : grip.sockets.map((socket) => ({ where: socket.id, comes: () => grip.onDrop(socket, new THREE.Vector3()) }));
+});
+test("what lands in its place or is pulled to its end is heard once: the machine adds no knock of its own", async () => {
   const twice: string[] = [];
-  for (const [name, load] of Object.entries(CARRIED)) {
+  for (const [name, load] of Object.entries(HANDLED)) {
     const { asked, audio } = recorder();
     const machine = await load(audio);
     if ("open" in machine) (machine.open as (from: THREE.Vector3) => void)(new THREE.Vector3());
-    const grips = machine.grips.filter((grip) => grip.verb === "carry");
-    if (grips.length === 0) twice.push(`${name}: there is nothing to carry`);
-    for (const socket of machine.sockets) {
-      const [grip] = grips;
+    const ways = waysTo(machine);
+    if (ways.length === 0) twice.push(`${name}: there is nothing to take`);
+    for (const { where, comes } of ways) {
       asked.length = 0;
-      grip!.onDrop(socket, new THREE.Vector3());
-      twice.push(...asked.filter(([sound]) => sound === "impact" || sound === "clunk").map(([sound]) => `${name}: ${sound} at ${socket.id}`));
+      comes();
+      twice.push(...asked.filter(([sound]) => sound === "impact" || sound === "clunk").map(([sound]) => `${name}: ${sound} at ${where}`));
     }
     machine.dispose();
   }
@@ -316,14 +341,18 @@ test.skipIf(isMissing)("in the hand nothing is much louder than anything else, w
   expect(off).toEqual([]);
 }, 60_000);
 
-test.skipIf(isMissing)("the first sound is there within 20 ms of the hand, however heavy the thing is", async () => {
-  const things = MATERIALS.flatMap((madeOf) => [0.2, 2.6].map((mass) => ({ madeOf, mass })));
-  const samples = await rendered(things.map(({ madeOf, mass }) => (audio: GameAudio & HandAudio) => taken(audio, madeOf, mass)));
-  const late = things.flatMap(({ madeOf, mass }, i) => {
+test.skipIf(isMissing)("the first sound is there within 20 ms of the hand, whatever it does and however heavy the thing is", async () => {
+  const touches: { name: string; plays: (audio: GameAudio & HandAudio) => void }[] = [
+    ...MATERIALS.flatMap((madeOf) => [0.2, 2.6].map((mass) => ({ name: `${madeOf}, ${mass} kg`, plays: (audio: HandAudio) => taken(audio, madeOf, mass) }))),
+    ...MATERIALS.map((madeOf) => ({ name: `a handle of ${madeOf}`, plays: (audio: HandAudio) => tookHandle(audio, madeOf) })),
+    ...(["key", "button"] as const).map((click) => ({ name: `a ${click}`, plays: (audio: HandAudio) => clicked(audio, click) })),
+  ];
+  const samples = await rendered(touches.map(({ plays }) => plays));
+  const late = touches.flatMap(({ name }, i) => {
     const loudest = samples[i]!.reduce((most, sample) => Math.max(most, Math.abs(sample)), 0);
     // What is 30 dB under the loudest of it is still heard in front of it.
     const begins = (samples[i]!.findIndex((sample) => Math.abs(sample) > loudest * 0.03) / RATE) * 1000;
-    return loudest > 0.001 && begins <= 20 ? [] : [`${madeOf}, ${mass} kg: ${begins.toFixed(0)} ms`];
+    return loudest > 0.001 && begins <= 20 ? [] : [`${name}: ${begins.toFixed(0)} ms`];
   });
   expect(late).toEqual([]);
 }, 60_000);

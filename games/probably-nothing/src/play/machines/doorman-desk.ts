@@ -94,9 +94,10 @@ export class DoormanDesk extends Machine {
     this.goes++;
     this.stamped = 0;
     this.grips[0]!.enabled = false;
-    this.thump(0);
+    this.sounds.thump();
     if (this.goes === 2) this.since = 0;
   }
+  /** Somebody has come down. */
   private thump(pan: number): void {
     this.sounds.impact(1.4, 5, "wood", pan);
     this.sounds.thump();
