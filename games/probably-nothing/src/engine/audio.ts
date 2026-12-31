@@ -52,8 +52,8 @@ const BEGINS_IN = 0.3;
 const REST_AFTER_WORDS = 3.5;
 /** Makes a pair of knocks as loud as loudness.ts says. */
 const WHEELS_AT = 0.165;
-/** How loud the song and the rigs go on while somebody speaks. */
-const UNDER_A_VOICE = { song: 0.29, rigs: 0.5 };
+/** How loud the song and the rigs go on while somebody speaks, and in how many seconds they get there: a line may be over in one. */
+const UNDER_A_VOICE = { song: 0.29, rigs: 0.5, within: 0.15 };
 /** What goes on by itself, where people lost what they had: 3 dB less. */
 const QUIETER = 0.71;
 /** After the limiter, which makes up for what it takes away and a little more. */
@@ -790,8 +790,8 @@ export class GameAudio {
     if (device === "radio") last.connect(this.ear);
     source.start(context.currentTime + 0.04, lead, length + 0.12);
     // Words come first, and the song goes on under them.
-    this.duck.turn(UNDER_A_VOICE.song, 0.25);
-    this.rigsDuck.turn(UNDER_A_VOICE.rigs, 0.25);
+    this.duck.turn(UNDER_A_VOICE.song, UNDER_A_VOICE.within);
+    this.rigsDuck.turn(UNDER_A_VOICE.rigs, UNDER_A_VOICE.within);
     source.onended = () => {
       this.lastWord = context.currentTime;
       this.speaking.delete(stop);
