@@ -1,10 +1,12 @@
 import type { Device } from "../story/cast.ts";
 import { Echoes } from "./echoes.ts";
+import { type Ear, type Heard, heardFrom, type Point } from "./from-there.ts";
 import { atOnce, inSlices } from "./in-slices.ts";
 import { frequency, inTuneWith, LYDIAN, MAJOR, MINOR, NOTES_IN, PHRYGIAN, type Tuned, tuning } from "./in-tune.ts";
 import { clamp, lerp } from "./math.ts";
 import { Beat, Part } from "./notes-ahead.ts";
 import { turnDown, wake } from "./open-sound.ts";
+import { type Place, Places, staysFor } from "./places.ts";
 import type { RoomId } from "./room.ts";
 import { musicLevel, Theme } from "./theme.ts";
 import { type MadeOf, TOY_SOUNDS, type ToySound } from "./toy-sounds.ts";
@@ -113,6 +115,16 @@ const ON_CLOTH = { volume: 0.42, below: 500, perSpeed: 80, joins: 0.45, joined: 
 /** Rubber that lands faster than this, in metres a second, squeaks for a moment. */
 const SQUEAKS = { from: 2, volume: 0.25, pitch: 1.15, seconds: 0.12 };
 
+/** Seconds without a camera after which nobody listens from there any more. */
+const LISTENS_FOR = 1;
+/** Of a voice: how far aside, and the time constant with which it follows a head that turns. */
+const MOST_ASIDE = 0.5;
+const TURNS_IN = 0.12;
+/** Brings what is on the line to where it is drawn. */
+interface Bend {
+  toWorld(point: Point): Point;
+}
+
 interface HowPlayed {
   volume?: number;
   pitch?: number;
@@ -158,10 +170,16 @@ export class GameAudio {
   private readonly speaking = new Set<() => void>();
   private hasVolume = false;
   private stillness: ReturnType<typeof setTimeout> | undefined;
-  /** Where nearly every effect goes in. */
-  private readonly effects: AudioNode;
-  /** For what goes on by itself, whether or not anybody touches it. */
-  private readonly around: AudioNode;
+  /** Where nearly every effect goes in, and what goes on by itself, whether or not anybody touches it: from nowhere in particular. */
+  private readonly nowhere: { effects: AudioNode; around: AudioNode };
+  private readonly places: Places;
+  /** Where whatever sounds now comes from. */
+  private place: Place | null = null;
+  /** Whoever listens, since when, and how what is on the line is bent into the world. */
+  private listener: { ear: Ear; since: number; bend: Bend | null } | null = null;
+  private readonly seats = new Map<Device, () => Point>();
+  /** The voices that are to be heard now, and where from. */
+  private readonly voices = new Map<StereoPannerNode, Device>();
   /** For what is only heard from the other end of the line, or a moment after the sound itself. */
   private readonly echoes: AudioNode;
   private theme: Theme | null;
@@ -234,8 +252,8 @@ export class GameAudio {
     this.world = new Ways(context, this.faders.effects);
     this.rigsDuck = new Ways(context, this.world);
     this.entrances = { ...this.faders, music: this.duck, musicalBox: this.faders.music, world: this.world, rigs: this.rigsDuck };
-    this.effects = this.out("effects", ECHO.effects);
-    this.around = this.out("world", ECHO.effects);
+    this.nowhere = { effects: this.out("effects", ECHO.effects), around: this.out("world", ECHO.effects) };
+    this.places = new Places(context, this.faders.effects);
     this.echoes = this.out("effects", AS_IT_IS, 0);
     this.ground = new Part(this.out("music", ECHO.music));
     this.tune = new Part(this.out("music", ECHO.music));
@@ -404,6 +422,51 @@ export class GameAudio {
   /** What goes on by itself holds back on a ride on which people lost something. Voices and hands don't. */
   setQuiet(isQuiet: boolean): void {
     this.world.turn(isQuiet ? QUIETER : 1, 0.5);
+    for (const { gain } of this.places.around) this.glide(gain, isQuiet ? QUIETER : 1, 0.5);
+  }
+
+  // ---- Where things are ----
+
+  private get effects(): AudioNode {
+    return this.place?.entrance ?? this.nowhere.effects;
+  }
+  private get around(): AudioNode {
+    return this.place?.around ?? this.nowhere.around;
+  }
+  /** Whoever looks through this camera listens, once it is where it will be drawn from. Call it every frame. On the line, whose things are bent into the world, with the line. */
+  listensFrom({ matrixWorld: { elements } }: { matrixWorld: { elements: ArrayLike<number> } }, bend: Bend | null = null): void {
+    const at = (column: number): Point => ({ x: elements[column * 4]!, y: elements[column * 4 + 1]!, z: elements[column * 4 + 2]! });
+    const dt = this.listener ? this.now - this.listener.since : 0;
+    this.listener = { ear: { position: at(3), right: at(0) }, since: this.now, bend };
+    this.places.follow((point) => this.heardFrom(point), this.now, dt);
+    for (const [panner, device] of this.voices) this.glide(panner.pan, this.sideOf(device) ?? 0, TURNS_IN * 3);
+  }
+  private heardFrom(point: Point): Heard {
+    const { ear, bend } = this.listener!;
+    return heardFrom(bend ? bend.toWorld(point) : point, ear);
+  }
+  /** Nobody listens from anywhere where no camera says so. */
+  private get knowsWhere(): boolean {
+    return this.listener !== null && this.now - this.listener.since < LISTENS_FOR;
+  }
+  /** Whatever `play` lets sound comes from this place, and goes along with it as long as it rings: so it has to be the thing's own, and not a copy. */
+  from(point: Point, play: () => void): void {
+    const before = this.place;
+    this.place = this.knowsWhere ? this.places.lend(point, this.heardFrom(point), this.now) : null;
+    try {
+      play();
+    } finally {
+      this.place = before;
+    }
+  }
+  /** Where a voice comes from. Without this it is where whoever lets it speak says. */
+  sits(device: Device, at: () => Point): void {
+    this.seats.set(device, at);
+  }
+  /** Which side a voice is on, or null if nobody knows. Words come first: they are never far on one side, never softer and never duller. */
+  private sideOf(device: Device): number | null {
+    const seat = this.seats.get(device);
+    return seat && this.knowsWhere ? clamp(this.heardFrom(seat()).pan, -MOST_ASIDE, MOST_ASIDE) : null;
   }
 
   /** Where sounds go in that are made elsewhere, such as the breathing in the dark. They keep to the player's volume for effects. */
@@ -549,6 +612,7 @@ export class GameAudio {
   /** Whatever sounds once begins here. While the browser keeps still time stands still as well, and everything would sound together once it goes on. */
   private begin(source: OscillatorNode | AudioBufferSourceNode, at: number, until?: number): void {
     if (this.context.state !== "running") return;
+    if (this.place) staysFor(this.place, at);
     // Noise is never twice the same piece of it.
     if (!("loop" in source && source.loop)) source.start(at);
     else source.start(at, Math.random());
@@ -619,7 +683,8 @@ export class GameAudio {
     const source = context.createBufferSource();
     source.buffer = recording;
     const panner = context.createStereoPanner();
-    panner.pan.value = clamp(pan, -0.8, 0.8);
+    panner.pan.value = this.sideOf(device) ?? clamp(pan, -0.8, 0.8);
+    if (this.seats.has(device)) this.voices.set(panner, device);
     const filter = (type: BiquadFilterType, hertz: number, q = 0.7, gain = 0) => {
       const node = context.createBiquadFilter();
       node.type = type;
@@ -648,6 +713,7 @@ export class GameAudio {
     this.rigsDuck.turn(UNDER_A_VOICE.rigs, 0.25);
     source.onended = () => {
       this.speaking.delete(stop);
+      this.voices.delete(panner);
       if (this.speaking.size > 0) return;
       for (const duck of [this.duck, this.rigsDuck]) duck.turn(1, 1.2);
     };
@@ -792,7 +858,8 @@ export class GameAudio {
       filter.frequency.value = Math.min(hertz, this.context.sampleRate / 2);
       last = last.connect(filter);
     }
-    if (pan) {
+    // What is somewhere is on the side where it is.
+    if (pan && !this.place) {
       const panner = this.context.createStereoPanner();
       panner.pan.value = clamp(pan, -0.8, 0.8);
       last = last.connect(panner);
