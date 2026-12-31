@@ -5,9 +5,11 @@ import type { TargetKind } from "../shared/types.ts";
 import { breathing } from "../src/cabin/dark-breathing.ts";
 import { breakLongWords, List, LIST_IN_VIEW, LIST_LETTER, wallInView } from "../src/cabin/dark-list.ts";
 import { cueCardLayout } from "../src/world/cue-card.ts";
-import { isNoticed, nothingNoticed, Noticing, type Noticed, whatHelplineKnows, wrongAnswer } from "../src/story/helpline-has-read-you.ts";
+import { helplineNoticed, isNoticed, nothingNoticed, Noticing, type Noticed, whatHelplineKnows, wrongAnswer } from "../src/story/helpline-has-read-you.ts";
+import type { MaskId } from "../src/toys/masks.ts";
+import { MASK_IDS } from "../src/toys/where.ts";
 import { darkStory } from "../src/story/dark-story.ts";
-import { type Line, READ_YOU } from "../src/story/script.ts";
+import { type Line, READ_YOU, WE_HAVE_LOOKED } from "../src/story/script.ts";
 
 const RIDDEN = ["genesis", "dao", "kitties"];
 const nobody = { noticed: null, read: 0, completed: [], answered: [] };
@@ -136,4 +138,29 @@ test("a breath comes back to silence, so it can go round, and never clips", () =
   const samples = breathing(44100);
   const peak = samples.reduce((most, sample) => Math.max(most, Math.abs(sample)), 0);
   expect({ starts: samples[0], ends: Math.abs(samples.at(-1)!) < 0.001, isLoud: peak > 0.3, isTooLoud: peak > 0.75 }).toEqual({ starts: 0, ends: true, isLoud: true, isTooLoud: false });
+});
+
+/** What each of the things that it can say on the telephone claims, for whoever wants to know whether it is so. */
+const CLAIMS: readonly { says: RegExp; isTrue: (player: { worn: MaskId | null; noticed: Noticed | null; completed: readonly string[] }) => boolean }[] = [
+  { says: /\bnine rides\b/, isTrue: ({ completed }) => completed.length === 9 },
+  { says: /\bmany rides\b/, isTrue: ({ completed }) => completed.length > 1 },
+  { says: /behind that mask/, isTrue: ({ worn }) => worn !== null && worn !== "me" },
+  { says: /didn't even want a mask/, isTrue: ({ worn }) => worn === "me" },
+  { says: /look at nearly everything/, isTrue: ({ noticed }) => noticed !== null && noticed.read >= noticed.passed && noticed.read + noticed.passed >= 20 },
+  { says: /looked at you, too/, isTrue: () => true },
+];
+test("on the telephone the Helpline only says of somebody what is so, and has something for everybody", () => {
+  const reads = [[0, 0], [0, 40], [19, 21], [20, 20], [40, 0], [12, 0]] as const;
+  const kept = [null, ...[true, false].flatMap((isWhole) => reads.map(([read, passed]) => ({ ...nothingNoticed(isWhole), read, passed })))];
+  const players = [...MASK_IDS, null].flatMap((worn) => kept.flatMap((noticed) => [8, 9, 10].map((rides) => ({ worn, noticed, completed: Array.from({ length: rides }, (_, i) => `${i}`) }))));
+  const said = players.map((player) => ({ player, text: helplineNoticed(player)[1] }));
+  const every = [...Object.values(WE_HAVE_LOOKED.onNineRides), ...Object.values(WE_HAVE_LOOKED.onManyRides)].map(([, text]) => text);
+  expect({
+    untrue: said.filter(({ player, text }) => CLAIMS.some(({ says, isTrue }) => says.test(text) && !isTrue(player))).map(({ text }) => text),
+    unclaimed: every.filter((text) => !CLAIMS.some(({ says }) => says.test(text))),
+    neverSaid: every.filter((text) => !said.some((one) => one.text === text)),
+    tooLong: every.filter((text) => text.split(/(?<=[.?!]) /).length > 2 || text.split(/(?<=[.?!]) /).some((sentence) => sentence.split(" ").length > 12)),
+    // What it reads out in the dark later is news.
+    saidAgain: Object.values(READ_YOU).flatMap((lines) => Object.values(lines)).filter(([, text]) => every.some((one) => one.includes(text))).length,
+  }).toEqual({ untrue: [], unclaimed: [], neverSaid: [], tooLong: [], saidAgain: 0 });
 });

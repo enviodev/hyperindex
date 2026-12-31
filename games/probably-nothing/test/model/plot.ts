@@ -7,7 +7,7 @@ import type { Speaker } from "../../src/story/cast.ts";
 import { fill, formatAnswer, voiceKey } from "../../src/story/lines.ts";
 import { BUN_IS_BACK, JOB_LINES, type JobWords, YOU_HAVE_MET } from "../../src/story/job-lines.ts";
 import { type PageId, PAGES } from "../../src/story/pages.ts";
-import { BIG_COMPUTER, DARK_ROOM, DOOR, FIRST_CALL, type Line, MORNING, NO_OLD_LOCKS, READ_YOU, type RideLines, STORY, WAKE } from "../../src/story/script.ts";
+import { BEHIND_THE_BARS, DARK_ROOM, DOOR, FIRST_CALL, type Line, MORNING, READ_YOU, type RideLines, STORY, SWITCHBOARD, WAKE } from "../../src/story/script.ts";
 import { type RideId, RIDES } from "../../src/together/rides.ts";
 
 export interface PlotLine {
@@ -95,9 +95,9 @@ export function plot(): PlotLine[] {
     const lines = ride === "morning" ? MORNING.ride : STORY[ride].ride;
     const told: Told[] = [...jobOf(ride), ...lines.map((entry) => ({ hall: entry.hall, lines: entry.lines, isAside: isAside(entry) }))];
     for (const { hall, lines, isAside } of told.sort((one, other) => one.hall - other.hall)) add("ride", ride, lines, hall, isAside);
-    if (ride === "letters") add("end", ride, BIG_COMPUTER);
+    if (ride === "letters") add("end", ride, BEHIND_THE_BARS);
     if (ride === "head") add("end", ride, [...DOOR.shut, ...DOOR.open]);
-    if (ride === "locks") add("end", ride, NO_OLD_LOCKS);
+    if (ride === "locks") add("end", ride, [...SWITCHBOARD.calling, ...SWITCHBOARD.answered]);
     if (ride === "morning") for (const part of IN_THE_DEN) add("den", ride, MORNING[part]);
   }
   return heard;

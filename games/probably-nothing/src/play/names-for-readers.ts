@@ -15,6 +15,7 @@ const NAMES: Readonly<Record<string, string>> = {
   yam: "a yam", lemon: "a lemon", hammer: "the hammer", bench: "the bench", stamp: "the stamp", coin: "a coin", battery: "a battery",
   string: "the string", shutter: "the shutter", letter: "a wooden letter", crank: "the crank", lid: "the lid", latch: "a latch", first: "a picture",
   "ines-envelope": "the envelope from Ines", "the-envelope": "the envelope", ask: "a question", envelope: "something the money can do",
+  "helpline-plug": "the red plug", "helpline-jar": "the lamp over the jar", "helpline-ticket": "the lamp over the ticket", "helpline-envelope": "the lamp over the envelope",
   // Better left alone.
   bigger: "a lever that says bigger", "free-yams": "a button for free yams", "five-more-minutes": "an alarm clock", "same-hamster": "a hamster", "not-today": "a stamp that says not today", "own-key": "your key",
   // The room.

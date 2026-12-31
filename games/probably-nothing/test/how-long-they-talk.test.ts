@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { CHAPTERS } from "../shared/chapters.ts";
 import type { RecordedRun } from "../shared/recording.ts";
 import { fill, formatAnswer, voiceKey } from "../src/story/lines.ts";
-import { BARKS, BIG_COMPUTER, DARK_ROOM, DOOR, FIRST_CALL, type Line, LOOK, MORNING, NO_OLD_LOCKS, READ_YOU, STORY, WAKE } from "../src/story/script.ts";
+import { BARKS, BEHIND_THE_BARS, DARK_ROOM, DOOR, FIRST_CALL, type Line, LOOK, MORNING, READ_YOU, STORY, SWITCHBOARD, WAKE, WE_HAVE_LOOKED, WHO_CALLED } from "../src/story/script.ts";
 import { PAUSE_SECONDS } from "../src/story/talk.ts";
 
 const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(`../public/${path}`, import.meta.url), "utf8"));
@@ -38,7 +38,7 @@ const stretches: (readonly [string, readonly Line[]])[] = [
   ...comingHome.flatMap(({ id, home, call, question }) => named(id, { home, call, question })),
   ...found,
   ...CHAPTERS.flatMap(({ id }) => STORY[id].ride.map(({ hall, lines }) => [`${id} hall ${hall}`, lines] as const)),
-  ...named("ends of lines", { BIG_COMPUTER, NO_OLD_LOCKS }),
+  ...named("ends of lines", { BEHIND_THE_BARS, SWITCHBOARD: [...SWITCHBOARD.calling, ...SWITCHBOARD.answered] }),
   ...named("door", DOOR),
   ...named("dark room", darkRoom),
   ...named("morning", morning),
@@ -60,7 +60,7 @@ test("coming home and being asked the next question take half a minute at most",
 
 /** What a stranger has to be told to follow it, and what only the old story needed them to know. */
 test("the plot can be followed: two speakers, the words are asked for in the first minute, and nothing speaks of what was taken out", () => {
-  const said = JSON.stringify({ WAKE, FIRST_CALL, STORY, DOOR, BIG_COMPUTER, NO_OLD_LOCKS, LOOK, BARKS, DARK_ROOM, READ_YOU, MORNING });
+  const said = JSON.stringify({ WAKE, FIRST_CALL, STORY, DOOR, BEHIND_THE_BARS, SWITCHBOARD, WE_HAVE_LOOKED, WHO_CALLED, LOOK, BARKS, DARK_ROOM, READ_YOU, MORNING });
   expect({
     speakers: [...new Set([...said.matchAll(/\["([a-z0-9]+)","/g)].map(([, who]) => who))].sort(),
     asksAtOnce: FIRST_CALL.hello.filter(([, text]) => /secret words/.test(text)).length,

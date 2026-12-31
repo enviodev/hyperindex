@@ -2,7 +2,8 @@ import type * as THREE from "three";
 import type { Chapter } from "../../shared/chapters.ts";
 import type { Target } from "../../shared/types.ts";
 import { tagOf } from "../world/tag-label.ts";
-import { READ_YOU, type Line } from "./script.ts";
+import type { MaskId } from "../toys/masks.ts";
+import { READ_YOU, WE_HAVE_LOOKED, type Line } from "./script.ts";
 
 /**
  * What somebody did down there, kept in their own save and nowhere else. The Helpline reads it out in the dark, and then
@@ -147,6 +148,18 @@ export function whatHelplineKnows({ noticed, read, completed, answered }: Player
   else if (noticed?.isWhole) facts.push({ said: last.right, paper: [`${many(answered.length, "ANSWER")}.`, "WRONG ONES: 0."] });
   else facts.push({ said: last.answered, paper: [`${many(answered.length, "ANSWER")} FROM YOU.`, "MY FAVOURITE."] });
   return facts;
+}
+/** The rides before its call about them. */
+const NINE = 9;
+/** Tags that somebody has to have come past before it may say how they look at things. */
+const ENOUGH = 20;
+/** What it says on the telephone after nine rides: that it has been looking, and one thing that is true of whoever is playing. `worn` is a mask, or "me" for whoever would rather have none, or null for whoever hasn't been asked. */
+export function helplineNoticed({ worn, noticed, completed }: Pick<Player, "noticed" | "completed"> & { worn: MaskId | null }): Line {
+  const { onNineRides, onManyRides } = WE_HAVE_LOOKED;
+  const [read, passed] = [noticed?.read ?? 0, noticed?.passed ?? 0];
+  const reads = read + passed >= ENOUGH && read >= passed ? "reader" : "anybody";
+  if (completed.length !== NINE) return onManyRides[reads];
+  return onNineRides[worn === "me" ? "unmasked" : worn ? "masked" : reads];
 }
 /** The last thing on the paper. It is true: see `Noticed`. */
 export const NEVER_LEFT = ["THIS LIST IS IN YOUR BROWSER.", "IT WAS SENT TO NOBODY."];

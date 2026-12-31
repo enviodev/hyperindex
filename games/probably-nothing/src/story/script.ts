@@ -270,9 +270,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
 /** Whether the wooden machine is asked something before this ride. */
 export const isAsked = (id: ChapterId): boolean => STORY[id].briefing.length > 0;
 
-/** Seen for the first time at the end of a ride, a long way off in the dark. */
-export const BIG_COMPUTER: Line[] = [["gm9", "There's an enormous computer down there, and it's on. Let's go home."]];
-/** The same place, once only something that breathes is behind its bars, and the computer is first seen behind the door. */
+/** At the end of a ride, before bars with something in the dark behind them. The computer is first seen behind the door. */
 export const BEHIND_THE_BARS: Line[] = [["gm9", "Something in there is breathing. Let's go home."]];
 /** At the end of the line stands a door. Behind it is the Helpline. */
 export const DOOR: { shut: Line[]; open: Line[] } = {
@@ -282,14 +280,9 @@ export const DOOR: { shut: Line[]; open: Line[] } = {
     ["gm9", "That's no person, that's a computer. Home, quick!"],
   ],
 };
-/** At the end of the ride through the night: every lock is new, and it hangs there with nothing to open. */
-export const NO_OLD_LOCKS: Line[] = [
-  ["helpline", "Every lock is new. What do I do now?"],
-  ["gm9", "You could really help somebody. That's what a helpline is for."],
-];
-/** The same, where three lamps blink because somebody is calling, and the player puts the call through. `slip` is only printed. */
+/** At the end of the ride through the night: it hangs there with nothing to open, three lamps blink because somebody is calling, and the player puts the call through. `slip` is only printed. */
 export const SWITCHBOARD = {
-  calling: [NO_OLD_LOCKS[0]!, ["gm9", "Somebody's calling. That's what a helpline is for."]],
+  calling: [["helpline", "Every lock is new. What do I do now?"], ["gm9", "Somebody's calling. That's what a helpline is for."]],
   slip: "Put the plug under a lamp.",
   answered: [["helpline", "Hello! What do you need?"]],
 } satisfies Record<string, Line[] | string>;
