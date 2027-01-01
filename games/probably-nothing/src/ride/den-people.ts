@@ -99,6 +99,10 @@ export class DenPeople {
   lightAll(): void {
     for (const sitter of this.sitters) sitter.isLit = true;
   }
+  /** All of them show what they have brought. */
+  raiseLamps(): void {
+    for (const sitter of this.sitters) [sitter.isLit, sitter.showing] = [true, 0];
+  }
   /** Some of them are glad about something. */
   cheer(...which: readonly number[]): void {
     if (!this.isStill()) for (const i of which) this.sitters[i]!.toy.cheerIn = 0.1 + i * 0.08;
@@ -112,6 +116,7 @@ export class DenPeople {
     for (const [i, sitter] of this.sitters.entries()) {
       const { toy, looks } = sitter;
       const since = this.answered < 0 ? -1 : this.answered - ANSWERS.first - i * ANSWERS.apart;
+      if (since > 0 && since - dt <= 0) this.cheer(i);
       if (since > 0) sitter.isLit = true;
       sitter.showing += dt;
       sitter.lit = sitter === pointedAt ? sitter.lit + dt : 0;

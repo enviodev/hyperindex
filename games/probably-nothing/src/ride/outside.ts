@@ -34,8 +34,8 @@ const LEAVES_ALONE = 3.5;
 const THINKS = 1.5;
 /** How far into the den the line goes. */
 const INTO = 27;
-/** Seconds until GM-9 puts something in. */
-const PATIENCE = 25;
+/** Seconds until what can go in stirs by itself, from one time to the next, and until GM-9 puts something in. */
+const PATIENCE = { stirs: 5, again: 2.5, helps: 15 };
 
 // Metres of the den, from the middle of the line where it comes in. The driver's eyes are at (0, 1.72, -13.45).
 /** The box that is still empty, near the end of a long row across the hall. */
@@ -76,7 +76,9 @@ const OPEN = { lid: THREE.MathUtils.degToRad(105), sunSide: 4 } as const;
 /** Seconds: how long the board turns up, how long somebody who comes back has, and how much of that they lean in to their own box for. */
 const QUIET = { turns: 1.4, visit: 14, ownBox: 5 } as const;
 /** Where the driver looks for each, in metres of the den. Where nothing is given the view stays as it is, or the film leads it. A wide picture has what stands at the sides in it long before that is in its middle. */
-const LOOKS_AT: Partial<Record<Subject, (isUpright: boolean) => readonly [x: number, y: number, z: number]>> = {
+const LOOKS_AT: Partial<Record<Subject, (isUpright: boolean) => readonly [x: number, y: number, z: number] | null>> = {
+  // They sit on both sides of an upright picture, and none of them is in it. Those on the right are on the way to the stool.
+  friends: (isUpright) => (isUpright ? [2.4, 0.9, -19.8] : null),
   stool: () => [1.17, 0.85, -19.2],
   sky: () => [0.3, 2.2, -21],
   "brings a card": (isUpright) => [isUpright ? 3.6 : 2.6, 1.7, -21.2],
@@ -467,7 +469,11 @@ export class Outside implements Ending {
       await ride.services.talk.say([VERDICT.unsaid]);
       await this.waitForVerdict(ride, VERDICT_WAITS.after);
     },
-    said: ({ services: { talk } }) => talk.say([VERDICT[this.nextBox!.said!]]),
+    said: ({ services: { talk } }) => {
+      this.people!.cheer(0, 1, 2, 3, 4, 5);
+      this.people!.raiseLamps();
+      return talk.say([VERDICT[this.nextBox!.said!]]);
+    },
   };
   /** Resolves when all of it has been said that is being said now. */
   private saying: Promise<void> = Promise.resolve();
@@ -534,11 +540,17 @@ export class Outside implements Ending {
     slip.print(words, ["1"], false);
     void talk.say([["gm9", why]]);
     void talk.say([["gm9", words.what]], { givesWay: true, after: LEAVES_ALONE });
+    let stirsAt: number = PATIENCE.stirs;
     for (let waited = 0; !nextBox!.isFilled; waited += 0.1) {
       await this.waits.wait(0.1);
       if (this.isToldEnough) return;
-      if (waited < PATIENCE || hands.held) continue;
+      if (waited >= stirsAt && !hands.held) {
+        stirsAt += PATIENCE.again;
+        for (const offer of nextBox!.offers) hands.stir(offer);
+      }
+      if (waited < PATIENCE.helps || hands.held) continue;
       waited = 0;
+      stirsAt = PATIENCE.stirs;
       await talk.say(MORNING.shallI);
       if (this.isToldEnough) return;
       if (nextBox!.isFilled || hands.held) continue;
@@ -600,7 +612,7 @@ export class Outside implements Ending {
     this.isBoardWanted = this.areCardsWanted = true;
     ride.onWhistle = () => void this.waits.wait(1.6).then(() => audio.giantStep(0.15));
     const gone = new Promise<void>((done) => (ride.onLever = done));
-    this.beat = "said";
+    this.beat = "verdict";
     this.turnTo(ride, "box");
     void this.waits.wait(QUIET.ownBox).then(() => {
       this.beat = "arrives";

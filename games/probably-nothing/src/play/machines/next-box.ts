@@ -57,7 +57,7 @@ const HOLE = { y: 0.32, half: 0.15 };
 /** Metres of the largest thing that still goes through it. */
 const GOES_IN = 0.286;
 /** Two labels on nails in the edge of the shelf, as far from the player's box on one side as on the other, and the nail in its front that one of them is for. */
-const LABEL = { width: 0.44, height: 0.2, aside: 0.44, y: 0.74, z: 0.345, hung: 0.89, nail: 0.16, comes: 0.5, from: 0.35, apart: 0.25, letters: 88 } as const;
+const LABEL = { width: 0.68, height: 0.31, aside: 0.44, y: 0.74, z: 0.345, hung: 0.89, nail: 0.2, comes: 0.5, from: 0.35, apart: 0.25, letters: 136 } as const;
 export const VERDICTS = { nothing: ["IT WAS", "NOTHING"], something: ["IT WAS", "SOMETHING"] } as const satisfies Record<Verdict, readonly string[]>;
 /** How bright a bulb is: as a rule, when a lamp is on its box, and when somebody has touched that. For the player's own once it says what it was. */
 const BULBS = { usual: 1.6, lit: 2.6, touched: 4, said: 2.4 } as const;

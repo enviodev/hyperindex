@@ -5,7 +5,7 @@ import type { Ride } from "../ride.ts";
 import type { Waits } from "../waits.ts";
 
 /** Seconds until somebody says whom it is asking, and until GM-9 has it pulled. */
-const PATIENCE = { hint: 7, helps: 14 } as const;
+const PATIENCE = { hint: 3.5, helps: 9 } as const;
 /** Seconds between two friends who answer, after the first has. */
 export const ANSWERS = { first: 0.45, apart: 0.35 } as const;
 /** What each of them answers with, in the order of `FRIENDS`, and one that comes from the other end of the line. */

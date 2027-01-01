@@ -36,8 +36,8 @@ export const DEN_BEATS = {
   row: { looksAt: "row", waits: 0, holds: "line", rests: 0, owns: ["real"] },
   question: { looksAt: "box", waits: 0, holds: "line", rests: 0, owns: ["question", "labels"] },
   verdict: { looksAt: "box", waits: 0, holds: "player", rests: 0, owns: ["waiting", "you needn't say"] },
-  /** Not for whoever hasn't said. */
-  said: { looksAt: "box", waits: 0, holds: "line", rests: 0.8, owns: ["said"] },
+  /** Not for whoever hasn't said. The eyes go back from the box, and everybody round it is glad with a lamp in the air, whatever it was. */
+  said: { looksAt: "row", waits: 0, holds: "line", rests: 0.8, owns: ["said"] },
 } as const satisfies Record<string, Beat>;
 export type BeatId = keyof typeof DEN_BEATS;
 /** What may begin in a beat. */
