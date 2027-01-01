@@ -62,7 +62,7 @@ const DRAWINGS: Record<Exclude<Keepsake, "nothing">, (crayon: Crayon, x: number,
     }
     crayon.round(x, y - 58, 7, "#d9483b", null);
   },
-  "a duck ticket": (crayon, x, y) => {
+  "a duck slip": (crayon, x, y) => {
     crayon.box(x, y - 54, 186, 92, "#f6e3a8", INK, -0.09);
     crayon.line([[x + 48, y - 104], [x + 56, y - 12]], INK, 4);
     crayon.round(x - 34, y - 46, 24, "#f7d53c", INK, { squash: 0.8, width: 4 });

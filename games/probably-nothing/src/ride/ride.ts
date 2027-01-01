@@ -392,12 +392,12 @@ export class Ride implements Place {
     this.physics.onImpact = ({ object, body }, speed, on) => audio.from(body.position, () => audio.impact(body.mass, speed, object.userData["madeOf"], 0, on.is === "floor" ? floor : (on.madeOf ?? "wood")));
     this.shelves = new Shelves({ scene, tunnel, hands, isQuiet: QUIET_RIDES.includes(look) });
     this.shelves.onTug = () => this.teller.answer(BARKS.tug, true);
-    this.shelves.onTrick = (trick) => soundOfTrick(trick, audio);
+    this.shelves.onTrick = (trick, { position }) => audio.from(position, () => soundOfTrick(trick, audio));
     this.tagSwings = new TagSwings(tunnel);
     const doesItsTrick = (record: ThingRecord) => gfx.reducedMotion || this.shelves.hop(record);
     this.tagSwings.onMissed = doesItsTrick;
     this.tagSwings.onPunchline = (record) => {
-      audio.tock(0, FLIP_IS_HEARD);
+      audio.from(record.position, () => audio.tock(0, FLIP_IS_HEARD));
       doesItsTrick(record);
     };
     this.quests = new Quests({ stage: { hands, talk, brakes: this.brakes, slip: aboard.slip }, wagon: this, jobs, remembers: services.save });

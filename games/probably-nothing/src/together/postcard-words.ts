@@ -1,10 +1,10 @@
 import type { RideId } from "./rides.ts";
 
-export type Keepsake = "nothing" | "a wooden block" | "a marble" | "a spare button" | "a lemon" | "a square of carpet" | "a hamster" | "a duck ticket" | "a lunch tin" | "a stamp" | "an order card" | "a door key";
+export type Keepsake = "nothing" | "a wooden block" | "a marble" | "a spare button" | "a lemon" | "a square of carpet" | "a hamster" | "a duck slip" | "a lunch tin" | "a stamp" | "an order card" | "a door key";
 /** What comes home from a ride on which somebody did something themselves. */
 const KEEPSAKE_FROM: Partial<Record<RideId, Keepsake>> = {
   genesis: "a wooden block", dao: "a marble", kitties: "a spare button", defi: "a lemon", jpegs: "a square of carpet", merge: "a hamster",
-  halt: "a duck ticket", weekend: "a lunch tin", letters: "a stamp", head: "an order card", locks: "a door key",
+  halt: "a duck slip", weekend: "a lunch tin", letters: "a stamp", head: "an order card", locks: "a door key",
 };
 
 /** What a postcard says, for somebody who has never owned a coin and never means to. */

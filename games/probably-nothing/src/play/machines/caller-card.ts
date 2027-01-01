@@ -4,7 +4,8 @@ import type { Caller } from "../../story/script.ts";
 
 /** Whoever rings the Helpline, from left to right on the switchboard. */
 export const CALLERS = ["jar", "ticket", "envelope"] as const satisfies readonly Caller[];
-const WORDS: Record<Caller, string> = { jar: "JAR", ticket: "TICKET", envelope: "ENVELOPE" };
+/** As GM-9 calls them in the story: whoever reads one thing and is told of another looks for two. */
+export const CALLER_WORDS: Record<Caller, string> = { jar: "JAR", ticket: "SLIP", envelope: "ENVELOPE" };
 /** Dots of a card, with 250 for the picture. */
 export const CALLER_CARD = { wide: 400, high: 336 } as const;
 const PICTURES: Record<Caller, (draw: Crayon) => void> = {
@@ -35,5 +36,5 @@ export function drawCaller(context: CanvasRenderingContext2D, caller: Caller): v
   context.textAlign = "center";
   context.fillStyle = "#38312d";
   context.globalAlpha = 1;
-  context.fillText(WORDS[caller], wide / 2, high - 16);
+  context.fillText(CALLER_WORDS[caller], wide / 2, high - 16);
 }

@@ -88,7 +88,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   },
   // 15,924,846 to 15,924,889: 148 withdrawals in the first 25 blocks and none in the 19 after. Only these minutes: some were paid later on.
   halt: {
-    title: "The duck and the ticket",
+    title: "The duck and the slip",
     so: "The shop had used them. If somebody else keeps your duck, you only have a string.",
     found: "The shop had used them.",
     word: "custody",

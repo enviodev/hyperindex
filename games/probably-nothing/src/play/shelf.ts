@@ -28,7 +28,7 @@ export class Shelves {
   /** Somebody has pulled at one, and it is on its way back. */
   onTug: ((record: ThingRecord) => void) | null = null;
   /** One has begun to do its trick. */
-  onTrick: ((trick: Trick) => void) | null = null;
+  onTrick: ((trick: Trick, record: ThingRecord) => void) | null = null;
   private readonly isQuiet: boolean;
   private waiting: { record: ThingRecord; for: number }[] = [];
   private readonly scene: THREE.Scene;
@@ -76,7 +76,7 @@ export class Shelves {
     if (!shelved || shelved.does || this.isInHand(shelved)) return true;
     if ([...this.shelved.values()].filter(({ does }) => does).length >= TRICKS_AT_ONCE.most) return false;
     shelved.does = { trick: trickUnderBoard(shelved.home, trickOf(record.thing, { isQuiet: this.isQuiet }), this.tunnel.shapesOf(record.thing!)), for: 0 };
-    this.onTrick?.(shelved.does.trick);
+    this.onTrick?.(shelved.does.trick, record);
     return true;
   }
   gripOf(record: ThingRecord): Grip | null {

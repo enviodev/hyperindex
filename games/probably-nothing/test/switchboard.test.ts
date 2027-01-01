@@ -1,7 +1,7 @@
 // At the end of the ride through the night three lamps blink. Whoever is put through to the Helpline is who it tells of in the morning.
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { CALLERS } from "../src/play/machines/caller-card.ts";
+import { CALLER_WORDS, CALLERS } from "../src/play/machines/caller-card.ts";
 import { BLINKS, calling, Switchboard } from "../src/play/machines/switchboard.ts";
 import { CURTAIN_SECONDS } from "../src/ride/endings.ts";
 import { type Caller, type Line, SWITCHBOARD, WHO_CALLED } from "../src/story/script.ts";
@@ -70,6 +70,11 @@ const plugInto = (caller: Caller) => ({ ride: { hands } }: AtTheEnd) => {
   if (plug?.verb === "carry") hands.help({ do: "carry", grip: plug, to: plug.sockets.find(({ id }) => id === caller)! });
 };
 const texts = [...SWITCHBOARD.calling, ...SWITCHBOARD.answered].map(([, text]) => text);
+
+test("what a card says is what GM-9 calls that in the morning", () => {
+  const unsaid = CALLERS.filter((caller) => !WHO_CALLED[caller].some(([, text]) => new RegExp(`\\b${CALLER_WORDS[caller]}\\b`, "i").test(text)));
+  expect(unsaid).toEqual([]);
+});
 
 test("whoever the plug is put under is put through and kept, all of the story is told whenever that is, and the curtain closes over the last word", async () => {
   const early = await ends({ after: 0.3, act: plugInto("jar") });

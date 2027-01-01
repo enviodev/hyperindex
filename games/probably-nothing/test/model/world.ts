@@ -23,6 +23,8 @@ export interface Sound {
   name: string;
   second: number;
   given: unknown[];
+  /** The thing that it comes from, in line space. Null: nobody said. */
+  from: THREE.Vector3 | null;
 }
 export interface Spoken {
   line: Line;
@@ -98,12 +100,20 @@ export async function openWorld({ size = SCREENS.computer, save: earlier = {}, s
   let second = 0;
   const [sounds, spoken]: [Sound[], Spoken[]] = [[], []];
   const quiet = new Map<PropertyKey, unknown>();
-  const audio = new Proxy({ context: quietContext(() => second), elsewhere: {}, from: (_: unknown, play: () => void) => play(), listensFrom() {}, sit() {}, note: () => 440, toot: (...given: unknown[]) => (sounds.push({ name: "toot", second, given }), { release() {}, bend() {} }), get areVoicesHeard() { return isHeard; } } as object, {
+  let from: Sound["from"] = null;
+  const audio = new Proxy({ context: quietContext(() => second), elsewhere: {}, from: (place: { x: number; y: number; z: number }, play: () => void) => {
+    from = new THREE.Vector3(place.x, place.y, place.z);
+    try {
+      play();
+    } finally {
+      from = null;
+    }
+  }, listensFrom() {}, sit() {}, note: () => 440, toot: (...given: unknown[]) => (sounds.push({ name: "toot", second, given, from }), { release() {}, bend() {} }), get areVoicesHeard() { return isHeard; } } as object, {
     get(known, name) {
       if (name in known) return Reflect.get(known, name);
       // Whatever waits for it would wait for ever.
       if (name === "then") return undefined;
-      if (!quiet.has(name)) quiet.set(name, (...given: unknown[]) => void sounds.push({ name: String(name), second, given }));
+      if (!quiet.has(name)) quiet.set(name, (...given: unknown[]) => void sounds.push({ name: String(name), second, given, from }));
       return quiet.get(name);
     },
   }) as GameAudio;

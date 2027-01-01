@@ -117,7 +117,7 @@ test("nothing is cut off in any smash", async () => {
 test("rigs that drown him and a whistle out of nowhere are found, and a little less of both isn't", async () => {
   await opening;
   const spoken = linesOf(REELS[0]!).find(({ seconds }) => seconds > 3)!;
-  const sound = (name: string, second: number, ...given: unknown[]): Sound => ({ name, second, given });
+  const sound = (name: string, second: number, ...given: unknown[]): Sound => ({ name, second, given, from: null });
   const under = (rigs: number): Timeline => ({ seconds: 9, sounds: [sound("setRigs", 0, rigs)], lines: [{ spoken, from: 4, stoppedAt: null }] });
   const after = (toot: number, rigs: number): Timeline => ({ seconds: 6, sounds: [sound("setRigs", 0, rigs), sound("toot", 5, toot)], lines: [] });
   const found: Record<string, number[]> = {};
