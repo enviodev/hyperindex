@@ -285,7 +285,11 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
         hidden.set(object, object.visible);
         object.visible = false;
       });
+      // The old machines in merge shake the picture by chance, each time it is drawn.
+      const { random } = Math;
+      Math.random = () => 0.5;
       services.gfx.render(0);
+      Math.random = random;
     },
     finishDrawing: () => services.gfx.renderer.getContext().finish(),
     sunlit,
