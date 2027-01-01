@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { type Costs, countCosts, materialsOf, type Part, partsOf, texturesOf } from "../../src/engine/count-costs.ts";
 import type { Ride } from "../../src/ride/ride.ts";
 import { nameOf } from "../model/eye.ts";
+import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import { PICTURE, SCREENS, type World } from "../model/world.ts";
 import type { Measured } from "../budgets.ts";
 import { timesWorkedOut } from "./dots.ts";
@@ -127,6 +128,21 @@ async function goThrough(world: World, id: string, each: (ride: Ride, hall: numb
   ride.dispose();
   return made.left;
 }
+/** What stands still is only in a world of bodies while a toy is on its way past it, so one is thrown at the shelves on each side, in the middle of the hall. */
+async function bodiesRoundToys(world: World, ride: Ride, hall: number): Promise<number> {
+  const toys = [-1, 1].map((side) => {
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.12));
+    ball.position.set(side * 1.6, 1.2, -(hall + 0.5) * HALL_LENGTH);
+    return ride.physics.add(ball, "ball", 0.2, new THREE.Vector3(side * 4, 0, 0));
+  });
+  let most = 0;
+  for (let picture = 0; picture < 6; picture++) {
+    await world.step(ride, PICTURE);
+    most = Math.max(most, [...worlds].reduce((sum, { bodies }) => sum + bodies.length, 0));
+  }
+  for (const toy of toys) ride.physics.remove(toy);
+  return most;
+}
 export async function measureRide(world: World, id: string): Promise<MeasuredRide> {
   const before = new Set(asked);
   worlds.clear();
@@ -139,7 +155,7 @@ export async function measureRide(world: World, id: string): Promise<MeasuredRid
     const costs = countCosts(ride.scene), parts = [...partsOf(ride.scene)];
     const now = {
       triangles: Math.round(costs.triangles), torchTriangles: Math.round(costs.torchTriangles), sunTriangles: Math.round(costs.sunTriangles), draws: costs.draws, lights: costs.lights, programs: costs.programs.size, geometryKb: kb(costs.geometryBytes),
-      bodies: [...worlds].reduce((sum, { bodies }) => sum + bodies.length, 0), largestPart: Math.round(Math.max(...parts.map(({ triangles }) => triangles))),
+      largestPart: Math.round(Math.max(...parts.map(({ triangles }) => triangles))),
       dotsPerDot: hall % LOOKS_EVERY === 0 ? timesWorkedOut(ride.scene, world.services.gfx.camera) : 0,
     };
     if (now.triangles > most.triangles) dearest = { hall, things: dearestOf(parts) };
@@ -154,8 +170,10 @@ export async function measureRide(world: World, id: string): Promise<MeasuredRid
   for (const picture of pictures) asked.add(picture);
   // Its voices are asked for by somebody who isn't here.
   const files = [...[...asked].filter((address) => !before.has(address)), `audio/${id}.mp3`];
-  // And once more: what is only made for the first ride of its kind is there already.
-  const left = await goThrough(world, id, () => {});
+  // And once more: what is only made for the first ride of its kind is there already, and a toy that is thrown moves nothing that has still to be counted.
+  const left = await goThrough(world, id, async (ride, hall) => {
+    most.bodies = Math.max(most.bodies, await bodiesRoundToys(world, ride, hall));
+  });
   const wagon = desk! as Costs;
   return {
     costs: { ...most, readsPerDot, voicesMb: [...EVERYWHERE, id].reduce((sum, reel) => sum + decodedMb(reel), 0), filesKb: kb(files.reduce((sum, address) => sum + bytesOf(address), 0)) },

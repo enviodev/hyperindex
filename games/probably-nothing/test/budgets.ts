@@ -12,7 +12,7 @@ export interface Measured {
   lights: number;
   /** Different shaders. */
   programs: number;
-  /** What toys can fall on or be pushed by, and the toys. */
+  /** What toys can fall on or be pushed by while one flies on each side of a hall, and the toys. */
   bodies: number;
   geometryKb: number;
   /** How often a dot of the picture is worked out before the nearest thing is on it. */
@@ -37,19 +37,19 @@ export type Desk = Pick<Measured, "triangles" | "draws" | "lights" | "geometryKb
  * in test/shared/booked while their work isn't in these numbers yet.
  */
 export const MEASURED: Record<RideId, Measured> = {
-  genesis: { triangles: 837956, torchTriangles: 511709, sunTriangles: 465366, draws: 194, lights: 10, programs: 54, bodies: 237, geometryKb: 27459, dotsPerDot: 1.48, readsPerDot: 21, voicesMb: 57.4, filesKb: 1140, largestPart: 8100, movingThings: 30 },
-  dao: { triangles: 787636, torchTriangles: 523608, sunTriangles: 462844, draws: 214, lights: 10, programs: 52, bodies: 241, geometryKb: 31203, dotsPerDot: 1.44, readsPerDot: 21, voicesMb: 66.5, filesKb: 579, largestPart: 13680, movingThings: 44 },
-  kitties: { triangles: 871089, torchTriangles: 520239, sunTriangles: 525430, draws: 224, lights: 10, programs: 56, bodies: 238, geometryKb: 33117, dotsPerDot: 1.56, readsPerDot: 21, voicesMb: 54.9, filesKb: 762, largestPart: 14112, movingThings: 66 },
-  defi: { triangles: 825237, torchTriangles: 432384, sunTriangles: 478278, draws: 222, lights: 10, programs: 55, bodies: 214, geometryKb: 26892, dotsPerDot: 1.54, readsPerDot: 21, voicesMb: 56, filesKb: 315, largestPart: 8100, movingThings: 52 },
-  jpegs: { triangles: 841437, torchTriangles: 428937, sunTriangles: 383010, draws: 231, lights: 10, programs: 59, bodies: 199, geometryKb: 29803, dotsPerDot: 1.63, readsPerDot: 21, voicesMb: 54.5, filesKb: 189, largestPart: 23456, movingThings: 60 },
-  peg: { triangles: 709674, torchTriangles: 432621, sunTriangles: 384324, draws: 206, lights: 10, programs: 56, bodies: 224, geometryKb: 24698, dotsPerDot: 1.55, readsPerDot: 21, voicesMb: 54.7, filesKb: 192, largestPart: 8100, movingThings: 39 },
-  merge: { triangles: 829972, torchTriangles: 402160, sunTriangles: 419820, draws: 197, lights: 10, programs: 56, bodies: 183, geometryKb: 28944, dotsPerDot: 1.48, readsPerDot: 21, voicesMb: 55.7, filesKb: 217, largestPart: 8440, movingThings: 80 },
-  halt: { triangles: 561186, torchTriangles: 313780, sunTriangles: 308386, draws: 203, lights: 10, programs: 53, bodies: 171, geometryKb: 26301, dotsPerDot: 1.57, readsPerDot: 21, voicesMb: 55.5, filesKb: 215, largestPart: 8124, movingThings: 62 },
-  weekend: { triangles: 662319, torchTriangles: 383828, sunTriangles: 324728, draws: 198, lights: 10, programs: 58, bodies: 216, geometryKb: 25231, dotsPerDot: 1.5, readsPerDot: 21, voicesMb: 54.6, filesKb: 191, largestPart: 8124, movingThings: 35 },
-  letters: { triangles: 725284, torchTriangles: 402340, sunTriangles: 399572, draws: 190, lights: 11, programs: 58, bodies: 139, geometryKb: 31010, dotsPerDot: 2.27, readsPerDot: 21, voicesMb: 62.4, filesKb: 398, largestPart: 13040, movingThings: 41 },
-  head: { triangles: 953011, torchTriangles: 534817, sunTriangles: 503478, draws: 225, lights: 13, programs: 58, bodies: 249, geometryKb: 35460, dotsPerDot: 1.5, readsPerDot: 21, voicesMb: 61.3, filesKb: 446, largestPart: 13040, movingThings: 59 },
-  locks: { triangles: 985408, torchTriangles: 620561, sunTriangles: 595938, draws: 214, lights: 11, programs: 55, bodies: 260, geometryKb: 34084, dotsPerDot: 1.48, readsPerDot: 21, voicesMb: 57.7, filesKb: 274, largestPart: 13680, movingThings: 146 },
-  morning: { triangles: 806874, torchTriangles: 590631, sunTriangles: 569484, draws: 229, lights: 13, programs: 70, bodies: 231, geometryKb: 33173, dotsPerDot: 1.58, readsPerDot: 21, voicesMb: 66.8, filesKb: 506, largestPart: 13040, movingThings: 82 },
+  genesis: { triangles: 845734, torchTriangles: 509225, sunTriangles: 460134, draws: 194, lights: 10, programs: 54, bodies: 22, geometryKb: 27368, dotsPerDot: 1.48, readsPerDot: 21, voicesMb: 57.4, filesKb: 1140, largestPart: 8100, movingThings: 29 },
+  dao: { triangles: 784032, torchTriangles: 514976, sunTriangles: 453956, draws: 218, lights: 10, programs: 53, bodies: 19, geometryKb: 31492, dotsPerDot: 1.44, readsPerDot: 21, voicesMb: 66.5, filesKb: 579, largestPart: 13680, movingThings: 43 },
+  kitties: { triangles: 867793, torchTriangles: 510711, sunTriangles: 515902, draws: 222, lights: 10, programs: 56, bodies: 20, geometryKb: 32818, dotsPerDot: 1.56, readsPerDot: 21, voicesMb: 54.9, filesKb: 762, largestPart: 14112, movingThings: 65 },
+  defi: { triangles: 822405, torchTriangles: 424544, sunTriangles: 470438, draws: 223, lights: 10, programs: 56, bodies: 21, geometryKb: 26757, dotsPerDot: 1.54, readsPerDot: 21, voicesMb: 56, filesKb: 315, largestPart: 8100, movingThings: 52 },
+  jpegs: { triangles: 825051, torchTriangles: 418387, sunTriangles: 371564, draws: 230, lights: 10, programs: 59, bodies: 23, geometryKb: 29568, dotsPerDot: 1.63, readsPerDot: 21, voicesMb: 54.5, filesKb: 189, largestPart: 23456, movingThings: 60 },
+  peg: { triangles: 704846, torchTriangles: 425761, sunTriangles: 379424, draws: 207, lights: 10, programs: 57, bodies: 21, geometryKb: 24563, dotsPerDot: 1.56, readsPerDot: 21, voicesMb: 54.7, filesKb: 192, largestPart: 8100, movingThings: 39 },
+  merge: { triangles: 826982, torchTriangles: 399100, sunTriangles: 416760, draws: 198, lights: 10, programs: 57, bodies: 21, geometryKb: 28793, dotsPerDot: 1.48, readsPerDot: 21, voicesMb: 55.7, filesKb: 217, largestPart: 8440, movingThings: 79 },
+  halt: { triangles: 552056, torchTriangles: 304580, sunTriangles: 299186, draws: 201, lights: 10, programs: 54, bodies: 19, geometryKb: 25578, dotsPerDot: 1.57, readsPerDot: 21, voicesMb: 55.5, filesKb: 215, largestPart: 8124, movingThings: 61 },
+  weekend: { triangles: 664531, torchTriangles: 378688, sunTriangles: 323928, draws: 199, lights: 10, programs: 59, bodies: 17, geometryKb: 25037, dotsPerDot: 1.5, readsPerDot: 21, voicesMb: 54.6, filesKb: 191, largestPart: 8124, movingThings: 34 },
+  letters: { triangles: 700170, torchTriangles: 382176, sunTriangles: 379316, draws: 189, lights: 11, programs: 58, bodies: 20, geometryKb: 28906, dotsPerDot: 2.29, readsPerDot: 21, voicesMb: 61.6, filesKb: 377, largestPart: 12072, movingThings: 40 },
+  head: { triangles: 950707, torchTriangles: 529977, sunTriangles: 503992, draws: 224, lights: 13, programs: 59, bodies: 22, geometryKb: 33936, dotsPerDot: 1.5, readsPerDot: 21, voicesMb: 61.3, filesKb: 446, largestPart: 13040, movingThings: 64 },
+  locks: { triangles: 991426, torchTriangles: 600953, sunTriangles: 576330, draws: 224, lights: 11, programs: 58, bodies: 23, geometryKb: 33164, dotsPerDot: 1.48, readsPerDot: 21, voicesMb: 57, filesKb: 255, largestPart: 13680, movingThings: 148 },
+  morning: { triangles: 788092, torchTriangles: 577675, sunTriangles: 556528, draws: 235, lights: 13, programs: 69, bodies: 20, geometryKb: 31737, dotsPerDot: 1.58, readsPerDot: 21, voicesMb: 66.8, filesKb: 506, largestPart: 13040, movingThings: 83 },
 };
 /** Of these numbers, what the wagon takes with everything that is fixed to it. */
 export const DESK: Desk = { triangles: 71328, draws: 53, lights: 2, geometryKb: 8857 };
