@@ -75,7 +75,7 @@ export class RideStoryteller {
   /** Somebody has pressed him. He goes on with the story and only blinks, unless they press him twice: they have read it. */
   poke(): void {
     const { talk } = this.ride.services;
-    if (talk.busy && (talk.isFreeForThings || this.sincePoke < TWICE_WITHIN)) talk.skip();
+    if (talk.busy && (talk.saysOnlyOfThings || this.sincePoke < TWICE_WITHIN)) talk.skip();
     else this.storyteller.poke();
     this.sincePoke = 0;
   }
@@ -92,7 +92,7 @@ export class RideStoryteller {
   update(dt: number): void {
     this.sincePoke += dt;
     const { hasHandsFull, view, services: { talk } } = this.ride;
-    this.told.update(dt, { isBusy: talk.busy || hasHandsFull, isResting: talk.isResting || view.isReadingTag, isFreeForThings: talk.busy && talk.isFreeForThings && !hasHandsFull, find: (about, hall, isAsked, lines) => this.find(about, hall, isAsked, lines) });
+    this.told.update(dt, { isBusy: talk.busy || hasHandsFull, isResting: talk.isResting || view.isReadingTag, isFreeForThings: talk.busy && talk.isFreeForThings && !hasHandsFull, isMostlySaid: talk.isMostlySaid, find: (about, hall, isAsked, lines) => this.find(about, hall, isAsked, lines) });
   }
   /** Says something about what has just been touched or read, if nobody speaks and no scene is about to be told. */
   answer(lines: RideLines["lines"], onlyEver = false): void {
@@ -189,7 +189,7 @@ export class RideStoryteller {
   get says(): "story" | "remark" | null {
     const { talk } = this.ride.services;
     if (!talk.busy) return null;
-    return talk.isFreeForThings ? "remark" : "story";
+    return talk.saysOnlyOfThings ? "remark" : "story";
   }
   /** Seconds until somebody may speak without being asked, if the wagon goes on as fast as it usually does. Infinity: nobody has anything to say any more. */
   get untilStory(): number {

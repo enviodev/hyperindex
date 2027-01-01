@@ -28,9 +28,9 @@ test("a thing is spoken of once somebody has looked at it for a moment, and only
   }).toEqual({ looks: ["1.1 Two pizzas."], glances: [], neverLooks: [] });
 });
 
-test("whoever turns to the next thing is told about it at once, in the middle of what is said about the last", () => {
+test("whoever turns to the next thing is told about it as soon as they mean it, while somebody still speaks of the last", () => {
   const eyes = (time: number) => ({ at: time < 2 ? 1 : time < 4 ? 2 : 3, isBusy: time > 0.2, isFreeForThings: true });
-  expect(ride([about(1, "One.", "kitty"), about(2, "Two.", "kitty"), about(3, "Three.", "kitty")], 20, eyes)).toEqual(["0.1 One.", "2.1 Two.", "4.1 Three."]);
+  expect(ride([about(1, "One.", "kitty"), about(2, "Two.", "kitty"), about(3, "Three.", "kitty")], 20, eyes)).toEqual(["0.1 One.", "2.4 Two.", "4.4 Three."]);
 });
 
 test("a remark waits while the wagon waits for something, or somebody is told what to do, and then it is made", () => {
@@ -127,4 +127,14 @@ test("where one is comes before the first scene, though that is near enough to b
   // Somebody speaks at first, and the story waits for that.
   for (let tick = 0; tick < 20; tick++) teller.update(0.1, { isBusy: tick < 5 || tick === 6, isResting: tick === 7, find: (what, hall) => (hall === 9 ? { is: "ahead" } : what === "scene" ? { is: "stop", at: null } : { is: "lookedAt", at: null }) });
   expect(said).toEqual(["2010.", "Two pizzas."]);
+});
+
+test("a remark that was cut off before its point is made again, and one that had got to it isn't", () => {
+  const told: Told = { data: { told: {}, played: 0 }, write: () => {} }, said: string[] = [];
+  const teller = new ToldWhenSeen([about(1, "One.", "kitty"), about(2, "Two.", "kitty"), about(3, "Three.", "kitty")].map((entry) => ({ ...entry, kind: "remark" })), { told, say: ([line]) => void said.push(line![1]) });
+  const look = (at: number, isMostlySaid: boolean) => {
+    for (let i = 0; i < 6; i++) teller.update(0.1, { isBusy: said.length > 0, isFreeForThings: true, isMostlySaid, find: (_, hall): Sighting => (hall === at ? { is: "lookedAt", at: null } : { is: "ahead" }) });
+  };
+  for (const [at, isMostlySaid] of [[1, false], [2, false], [1, true], [2, true], [3, true]] as const) look(at, isMostlySaid);
+  expect(said).toEqual(["One.", "Two.", "One.", "Three."]);
 });

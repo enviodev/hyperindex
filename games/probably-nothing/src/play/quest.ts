@@ -310,7 +310,7 @@ export class Quests {
     const act = step.act();
     if (this.slipAge === null) {
       // It says what to do, so it waits until that can be done.
-      if (act.do === "wait" || talk.isResting || (talk.busy && (!talk.isFreeForThings || this.stoodFor < PATIENCE))) return;
+      if (act.do === "wait" || talk.isResting || (talk.busy && (!talk.saysOnlyOfThings || this.stoodFor < PATIENCE))) return;
       this.slipAge = 0;
       this.tellsHowAt = this.active!.index;
       void talk.say([["gm9", job.why], instruction(job)], { givesWay: true, mustBeHeard: !this.isUnderstood(job.id) });

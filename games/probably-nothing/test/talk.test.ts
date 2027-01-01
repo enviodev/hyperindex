@@ -23,23 +23,23 @@ test("a remark stops after its sentence for whatever has to be said, and nobody 
   expect(heard).toEqual(["Two pizzas.", "Mind the step."]);
 });
 
-test("what is said about the next thing cuts off the last one at once, and never what somebody has to hear", async () => {
+test("what is said about the next thing waits for the end of the sentence about the last one, and is never said into what somebody has to hear", async () => {
   vi.stubGlobal("document", { querySelector: () => ({ append: () => {}, childElementCount: 0 }), createElement: () => ({}) });
   const talk = new Talk({ say: async () => ({ seconds: 5, stop: () => {} }) } as unknown as Voices);
   const [pizzas, eggs, job]: Line[] = [["gm9", "Two pizzas."], ["gm9", "Fried eggs."], ["helpline", "Mind the step."]];
   const heard: string[] = [];
   for (let i = 0; i < 80; i++) {
     if (i === 0) talk.sayOfThing([pizzas!]);
-    if (i === 10) talk.sayOfThing([eggs!]);
-    if (i === 20) talk.hush();
-    if (i === 21) void talk.say([job!]);
-    if (i === 40) talk.sayOfThing([pizzas!]);
+    if (i === 10 || i === 52) talk.sayOfThing([eggs!]);
+    if (i === 60) talk.hush();
+    if (i === 61) void talk.say([job!]);
+    if (i === 70) talk.sayOfThing([pizzas!]);
     talk.update(0.1);
     await Promise.resolve();
     await Promise.resolve();
     if (talk.line && !heard.at(-1)?.endsWith(talk.line[1])) heard.push(`${i} ${talk.line[1]}`);
   }
-  expect(heard).toEqual(["0 Two pizzas.", "10 Fried eggs.", "21 Mind the step."]);
+  expect(heard).toEqual(["0 Two pizzas.", "52 Fried eggs.", "61 Mind the step."]);
 });
 
 test("nothing that is touched gets between two lines of the story, and after the last one there is quiet", async () => {

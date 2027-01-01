@@ -167,7 +167,7 @@ test("what the scenes are made of is read a little in each picture, and not all 
     return new THREE.Group().add(thing);
   });
   const physics = new Physics({ floorY: 0, halfWidth: 3, limit: 12 }, { solidsNear: () => [], scenes: () => scenes, ducks: () => [], onDuck: () => {}, aboard: () => [] });
-  const inEach = Array.from({ length: 60 }, () => {
+  const inEach = Array.from({ length: 180 }, () => {
     readOn.mockClear();
     physics.update(1 / 60, 0);
     return readOn.mock.calls.length;

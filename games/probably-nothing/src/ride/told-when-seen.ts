@@ -9,6 +9,8 @@ interface Now {
   isBusy: boolean;
   /** All that is said is about the last thing that somebody looked at, and gives way to the next at once. */
   isFreeForThings?: boolean;
+  /** Whoever speaks of the last thing has got to the point of it. */
+  isMostlySaid?: boolean;
   /** Somebody has only just stopped speaking. */
   isResting?: boolean;
   /** Whether it is looked at is only worked out if `isAsked`: it is dear, and most of the time nobody could speak anyway. */
@@ -33,8 +35,8 @@ interface Waiting extends Entry {
   isToldHere: boolean;
 }
 
-/** Seconds that somebody has to look at a thing before a word is said about it: less would be an eye that only passes. */
-const DWELL = 0.2;
+/** Seconds that somebody has to look at a thing before a word is said about it: less would be an eye that only passes. Whoever is still being told about the last thing has to mean it. */
+const DWELL = { inTheQuiet: 0.2, whileTold: 0.5 };
 /** A hand shakes: looking away takes back so many times as much as looking has given. */
 const FORGETS = 2;
 /** Seconds of riding before the same remark may be made again. */
@@ -60,12 +62,12 @@ const subjectOf = ({ hall, about }: RideLines): string => JSON.stringify([hall, 
 /**
  * The one place where it is decided whether anybody speaks on the way, besides a job, an ending and what comes of a
  * temptation. A scene is told at its stop, once it is quiet, and to the end. After anything that was said it is quiet for a while. A remark is only made to somebody who looks straight at the thing, once in a
- * ride: nothing is ever queued. The newest look wins, at once and in the middle of a remark about the last thing, and of two remarks about one thing the one that was made longest ago.
+ * ride: nothing is ever queued. The newest look wins as soon as a sentence about the last thing is over, and of two remarks about one thing the one that was made longest ago.
  */
 export class ToldWhenSeen {
   private waiting: Waiting[];
   /** The scene or the thing that was spoken of last. */
-  private remark: { lines: readonly Line[]; at: THREE.Vector3 | null } | null = null;
+  private remark: { lines: readonly Line[]; at: THREE.Vector3 | null; entry: Waiting } | null = null;
   private readonly toldScenes = new Set<Waiting>();
   /** `isAboutThing`: it takes the place of what was said about the last thing, and gives way to the next. */
   private readonly say: (lines: Line[], isAboutThing: boolean) => void;
@@ -100,7 +102,7 @@ export class ToldWhenSeen {
     return this.waiting.filter((entry): entry is Waiting & { about: SceneAbout } => entry.kind === "scene" && !this.toldScenes.has(entry));
   }
 
-  update(dt: number, { isBusy, isFreeForThings = false, isResting = false, find }: Now): void {
+  update(dt: number, { isBusy, isFreeForThings = false, isMostlySaid = false, isResting = false, find }: Now): void {
     const isQuiet = !isBusy && !isResting;
     const mayTell = isQuiet || isFreeForThings;
     const ready: { entry: Waiting; at: THREE.Vector3 | null }[] = [];
@@ -118,7 +120,7 @@ export class ToldWhenSeen {
       }
       if (isRemark ? !mayTell : !isQuiet) entry.lookedFor = 0;
       else entry.lookedFor = seen.is === "lookedAt" ? entry.lookedFor + dt : Math.max(0, entry.lookedFor - dt * FORGETS);
-      if (seen.is !== "lookedAt" || (isRemark ? !mayTell || entry.lookedFor < DWELL : !isQuiet)) continue;
+      if (seen.is !== "lookedAt" || (isRemark ? !mayTell || entry.lookedFor < (isBusy ? DWELL.whileTold : DWELL.inTheQuiet) : !isQuiet)) continue;
       ready.push({ entry, at: seen.at });
     }
     const [first] = ready.sort((one, other) => Number(other.entry.kind === "where") - Number(one.entry.kind === "where") || one.entry.lookedFor - other.entry.lookedFor || this.saidAt(one.entry) - this.saidAt(other.entry));
@@ -131,7 +133,8 @@ export class ToldWhenSeen {
       const subject = entry.kind === "remark" ? subjectOf(entry) : null;
       this.waiting = this.waiting.filter((other) => other !== entry && subjectOf(other) !== subject);
     }
-    if (entry.kind === "scene" || entry.kind === "remark") this.remark = { lines: entry.lines, at };
+    if (isBusy && !isMostlySaid) this.takeBack();
+    if (entry.kind === "scene" || entry.kind === "remark") this.remark = { lines: entry.lines, at, entry };
     this.tell(entry.lines, entry.kind === "remark");
   }
   private saidAt({ lines }: Pick<RideLines, "lines">): number {
@@ -139,6 +142,13 @@ export class ToldWhenSeen {
   }
   private mayBeSaid(entry: Pick<RideLines, "lines">): boolean {
     return this.told.data.played - this.saidAt(entry) >= AGAIN_AFTER;
+  }
+  /** Something else is said before the last remark has got to its point. It may be made again. */
+  private takeBack(): void {
+    const { entry } = this.remark ?? {};
+    if (entry?.kind !== "remark") return;
+    delete this.told.data.told[keyOf(entry.lines)];
+    this.waiting.push({ ...entry, lookedFor: 0 });
   }
   private tell(lines: Line[], isAboutThing: boolean): void {
     this.told.data.told[keyOf(lines)] = this.told.data.played;

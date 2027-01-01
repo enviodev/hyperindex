@@ -45,7 +45,7 @@ export class Talk {
   private readonly voices: Voices;
   private readonly transcript = document.querySelector<HTMLElement>("#spoken")!;
   private readonly queue: Turn[] = [];
-  private current: { turn: Turn; left: number; stop: () => void; parts: { text: string; until: number }[]; written: number } | null = null;
+  private current: { turn: Turn; seconds: number; left: number; stop: () => void; parts: { text: string; until: number }[]; written: number } | null = null;
   /** Everything has been said, and the last of it can still be read. */
   private isLeftUp = false;
   private starting: Turn | null = null;
@@ -61,9 +61,17 @@ export class Talk {
   get busy(): boolean {
     return this.starting !== null || this.current !== null || this.queue.length > 0;
   }
-  /** Whether somebody may be told about another thing now: nobody speaks, or only about the last one. */
-  get isFreeForThings(): boolean {
+  /** Nobody speaks, or only about a thing that somebody has looked at or touched. */
+  get saysOnlyOfThings(): boolean {
     return [this.starting, this.current?.turn, ...this.queue].every((turn) => !turn || turn.isAboutThing);
+  }
+  /** Whether somebody may be told about another thing now. What has been begun about the last one comes to the end of what is on the card first: half a joke is none. */
+  get isFreeForThings(): boolean {
+    return this.saysOnlyOfThings && this.starting === null && (this.current === null || this.current.written > 0 || this.current.left <= PAUSE_SECONDS);
+  }
+  /** Most of what is being said has been heard. */
+  get isMostlySaid(): boolean {
+    return this.current !== null && this.queue.length === 0 && this.current.left < this.current.seconds / 2;
   }
   /** There is something on the card, whether or not anybody still says it. */
   get isUp(): boolean {
@@ -114,13 +122,13 @@ export class Talk {
       turn.done?.();
     }
   }
-  /** About what somebody has just turned to: at once, and in place of what was said about the last thing. Not into anything else. */
+  /** About what somebody has just turned to, in place of what was said about the last thing. Not into anything else. */
   sayOfThing(lines: Line[]): void {
     if (!this.isFreeForThings) return;
     if (this.busy) this.hush();
     void this.say(lines, { givesWay: true, isAboutThing: true });
   }
-  /** An answer to what somebody has just touched: at once, or not at all while the story is told. Whether it was given. */
+  /** An answer to what somebody has just touched: at once, or not at all. Whether it was given. */
   answer(line: Line): boolean {
     const mayAnswer = this.isFreeForThings;
     if (mayAnswer) this.sayOfThing([line]);
@@ -192,7 +200,7 @@ export class Talk {
     const letters = texts.join("").length;
     const parts = texts.map((part) => ({ text: part, for: said.seconds > 0 ? (said.seconds * part.length) / letters : secondsToRead(part) }));
     const until = (i: number) => PAUSE_SECONDS + parts.slice(i + 1).reduce((sum, part) => sum + part.for, 0);
-    this.current = { turn, left: until(-1), stop: said.stop, parts: parts.map((part, i) => ({ text: part.text, until: until(i) })), written: -1 };
+    this.current = { turn, seconds: until(-1), left: until(-1), stop: said.stop, parts: parts.map((part, i) => ({ text: part.text, until: until(i) })), written: -1 };
     this.write();
     const entry = document.createElement("p");
     entry.textContent = `${name}: ${text}`;
