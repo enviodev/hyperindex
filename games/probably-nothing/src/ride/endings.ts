@@ -281,6 +281,8 @@ class SteelDoor implements Ending {
   }
 }
 
+/** Seconds in which the view goes from the switchboard up to the machine behind it: any faster, and it would turn faster than a head does. */
+const LOOKS_UP = 2.4;
 /** Metres before the end that the switchboard stands. */
 const BOARD_BEFORE_THE_END = 4.9;
 /** Over the wagon from behind, and into the top of the machine. From there back, so that the light runs the way that a call goes. */
@@ -310,6 +312,8 @@ class DeepGallery implements Ending {
   private hasStirred = false;
   /** Seconds since somebody was put through. */
   private since: number | null = null;
+  /** Where the view is led to, and what it goes between. */
+  private readonly looksAt = { now: new THREE.Vector3(), board: new THREE.Vector3(), machine: new THREE.Vector3() };
 
   static async load(materials: Materials): Promise<DeepGallery> {
     const { points, clips } = WIRE_OVERHEAD;
@@ -329,6 +333,8 @@ class DeepGallery implements Ending {
     machine.awake = 1;
     wire.group.position.z = z;
     board.group.position.z = z + BOARD_BEFORE_THE_END;
+    this.looksAt.machine.copy(machine.group.position).setY(HEART_OF_IT);
+    this.looksAt.board.copy(board.group.position).y += BOARD_MIDDLE;
     scene.add(machine.group, wire.group, board.group);
     for (const grip of board.grips) hands.add(grip);
     board.onAsked = (caller) => this.putThrough(ride, caller);
@@ -336,7 +342,7 @@ class DeepGallery implements Ending {
       this.since = 0;
       hands.breathing = [];
       ride.onLever = null;
-      ride.glanceAt = machine.group.position.clone().setY(HEART_OF_IT);
+      ride.glanceAt = this.looksAt.now;
       audio.clunk(0.6);
       save.data.helps = caller;
       save.write();
@@ -349,6 +355,7 @@ class DeepGallery implements Ending {
     board.update(dt, isCalm);
     if (this.isAsked && this.since === null) this.remind(ride, dt);
     const since = this.since === null ? 0 : (this.since += dt);
+    this.looksAt.now.lerpVectors(this.looksAt.board, this.looksAt.machine, Math.min(1, since / LOOKS_UP));
     machine.warmth = smoothstep(0, CALL_RUNS.together, since);
     machine.update(dt);
     wire.light(wire.lit.map((_, i) => (isCalm ? machine.warmth : smoothstep(0, CALL_RUNS.fades, since - i * CALL_RUNS.apart))));
@@ -383,7 +390,7 @@ class DeepGallery implements Ending {
     board.isOpen = true;
     hands.breathing = [board.plug];
     ride.onLever = () => this.putThrough(ride, NOBODY_CHOSE);
-    ride.glanceAt = board.group.localToWorld(new THREE.Vector3(0, BOARD_MIDDLE, 0));
+    ride.glanceAt = this.looksAt.now;
     ride.slip.print({ what: SWITCHBOARD.slip }, [], true);
     while (this.since === null || !this.isAsked) await this.waits.wait(0.1);
     await this.waits.wait(Math.max(0, PICKS_UP - this.since));

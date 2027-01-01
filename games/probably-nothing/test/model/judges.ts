@@ -161,13 +161,14 @@ export const JUDGES = define({
     says: "Somebody speaks up unasked though it has only just gone quiet",
     limit: 3.5,
     unit: "s",
-    because: "A story needs somewhere to sink in, and src/story/talk.ts rests for as long. A job may go on after 1.5 s of its own words, and answers at once whoever has just touched something.",
+    because: "A story needs somewhere to sink in, and src/story/talk.ts rests for as long. A job may go on after 1.5 s of its own words, and answers at once whoever has just touched something, or has done what it is about while it was still being said.",
     counts: ({ lines }) => lines.length,
     judge: (recording) => linesOf(recording).flatMap(({ kind, piece, text, from }, i, lines) => {
       const before = lines[i - 1];
+      const began = before && lines.find((line) => line.piece === before.piece)!.from;
       // On a visit they talk to each other.
       if (!before || kind === "remark" || before.piece === piece || happens(recording, pictureAt(recording, from))) return [];
-      const isAnswer = kind === "other" && (recording.touched.some(({ second }) => second <= from && from - second < ANSWERS_WITHIN) || isHeldAt(recording, from));
+      const isAnswer = kind === "other" && (recording.touched.some(({ second }) => second <= from && from - second < ANSWERS_WITHIN) || isHeldAt(recording, from) || (before.kind === "other" && recording.touched.some(({ owner, second }) => owner === null && second >= began! && second <= before.to)));
       const rest = kind === "other" && before.kind === "other" ? 1.5 : 3.5;
       return !isAnswer && from - before.to < rest - 1 / A_SECOND ? [faultAt(recording, pictureAt(recording, from), text, from - before.to)] : [];
     }),

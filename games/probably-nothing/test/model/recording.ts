@@ -69,7 +69,7 @@ export interface Heard {
   name: string;
   second: number;
 }
-/** Something was touched, by a hand or by its own key. */
+/** Something was touched, by a hand or by its own key, or that was done for somebody. */
 export interface Touched {
   id: string;
   second: number;
@@ -511,14 +511,26 @@ export async function recordRide(world: World, { ride: id, player, screen, isSti
     tell(said, isAboutThing);
     isTold = null;
   };
-  let [hoveredWas, lookedBefore]: [Grip | null, Looks | null] = [null, null];
+  let hoveredWas: Grip | null = null;
+  /** What is round a thing looked like as a pointer came onto it, and one picture ago. Null where no pointer is on anything. */
+  let looked: { first: Looks; last: Looks } | null = null;
   const hands = ride.hands as unknown as { take(grip: Grip): void };
-  const { take } = hands;
-  hands.take = (grip) => {
+  const { take } = hands, { help } = ride.hands;
+  const note = (grip: Grip) => {
     const near = nearTo(grip, ride);
-    const looked = looksAbout(near, ride);
-    touched.push({ id: grip.id, second: world.second, hall: ride.hallIndex, owner: grip.owner ?? null, sounds: [], showsAfter: null, near, looked, movesByItself: new Set(lookedBefore ? differ(lookedBefore, looked) : []) });
+    const now = looksAbout(near, ride);
+    // What has settled since the pointer came onto it no longer moves by itself.
+    const stillMoves = new Set(looked ? differ(looked.last, now) : []);
+    touched.push({ id: grip.id, second: world.second, hall: ride.hallIndex, owner: grip.owner ?? null, sounds: [], showsAfter: null, near, looked: now, movesByItself: new Set(looked ? differ(looked.first, now).filter((thing) => stillMoves.has(thing)) : []) });
+  };
+  hands.take = (grip) => {
+    note(grip);
     take.call(ride.hands, grip);
+  };
+  // Something of a job is done for whoever can't.
+  ride.hands.help = (task) => {
+    if (!task.grip.owner) note(task.grip);
+    help.call(ride.hands, task);
   };
   put?.(world, ride);
 
@@ -565,10 +577,10 @@ export async function recordRide(world: World, { ride: id, player, screen, isSti
       if (touch.showsAfter === null && after >= SHOWS.from && after < SHOWS.until && differ(touch.looked, looksAbout(touch.near, ride)).some((thing) => !touch.movesByItself.has(thing))) touch.showsAfter = after;
     }
     for (const { thing, metres, degrees } of movements?.sinceLast() ?? []) moved.push({ thing, second, hall: ride.hallIndex, metres, degrees });
-    // What a thing looked like in the last picture before a hand was on it.
     const under = ride.hands.hovered;
-    if (under && under === hoveredWas) lookedBefore ??= looksAbout(nearTo(under, ride), ride);
-    else [hoveredWas, lookedBefore] = [under, null];
+    const last = under && under === hoveredWas ? looksAbout(nearTo(under, ride), ride) : null;
+    looked = last && { first: looked?.first ?? last, last };
+    hoveredWas = under;
     viewer?.look(second, isSaying ? lines.at(-1)! : null);
     each?.({ world, ride, second, hall: ride.hallIndex, line: isSaying ? lines.at(-1)! : null });
   };

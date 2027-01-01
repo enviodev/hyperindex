@@ -168,7 +168,13 @@ export const TRIALS: Record<JudgeId, Trials> = {
       }),
     },
     justOver: { name: "a job, 2.9 s after a line of the story", change: lines({}, { piece: 1, kind: "other", from: 8 + 2.9 }) },
-    harmless: { name: "a second line of the same piece at once, the next piece 3.6 s later, and a job that goes on after 1.6 s", change: lines({}, { from: 8.2, seconds: 2 }, { piece: 1, kind: "other", from: 13.8, seconds: 2 }, { piece: 2, kind: "other", from: 17.4 }) },
+    harmless: {
+      name: "a second line of the same piece at once, the next piece 3.6 s later, a job that goes on after 1.6 s, and an answer to what was done while it was asked for",
+      change: (recording) => ({
+        ...lines({}, { from: 8.2, seconds: 2 }, { piece: 1, kind: "other", from: 13.8, seconds: 2 }, { piece: 2, kind: "other", from: 17.4, seconds: 3 }, { piece: 3, kind: "other", from: 20.8 })(recording),
+        touched: [{ id: "plug", second: 17.6, hall: 1, owner: null, sounds: [], showsAfter: 0.2 }],
+      }),
+    },
   },
   "one-voice": {
     gross: { name: "two at once", put: ({ services: { voices } }, ride) => afterEach(ride, (seconds) => void (seconds > 3 && seconds < 3 + 2.5 / A_SECOND && voices.say(SAID, 1))) },
