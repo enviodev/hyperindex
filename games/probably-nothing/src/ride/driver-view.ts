@@ -26,6 +26,12 @@ const WAGON_RADIUS = 0.75;
 const SLIP_RADIUS = 0.3;
 /** Radians. Whoever has turned the head this far doesn't want it led anywhere. */
 const TURNED = 0.12;
+/** The halls from which the story waits for the first tag of a ride to turn over: while it is quiet anyway, and whenever that is. */
+const FIRST_TAG_BY = { inTheQuiet: 1, atAnyCost: 5 };
+/** Seconds from when a tag comes out until it has been read. */
+const TAG_TAKES = 5;
+/** Seconds of the quiet after a piece of the story that are left for the first tag, so that the next piece waits for no more than half of it. */
+const QUIET_LEFT = 1.6;
 /** Radians below the way ahead that the driver looks, to see the wagon as well. An upright picture is nearly half full of it then, so there the eyes are a little above the way ahead, and it comes up only when there is something to do in it, that many metres before a job and before the end of the line. */
 const LOOKS_DOWN = { atWagon: 0.09, atWorld: -0.06, beforeJob: 7, beforeEnd: 6, rate: 2.2, most: THREE.MathUtils.degToRad(5) };
 /** How closely the picture follows the finger that drags it. */
@@ -131,9 +137,23 @@ export class DriverView {
     else if (!input.byTouch || !input.held.has("press")) this.looksDown += clamp(approach(this.looksDown, goal, LOOKS_DOWN.rate, dt) - this.looksDown, -LOOKS_DOWN.most * dt, LOOKS_DOWN.most * dt);
     this.wasNarrow = isNarrow;
   }
+  /** A tag that comes out on its string is turned to, if there is nothing to tell. */
+  get turnsToTags(): boolean {
+    const { head, ride: { teller, tagSwings, glanceAt, hallIndex, isNarrow, isStanding, services } } = this;
+    if (!isNarrow || isStanding || !this.turnsByItself || Math.abs(head.yaw) >= TURNED || teller.speaksOf !== null) return false;
+    // The story waits for a tag that is out, and that takes time. It does so for the first one of a ride, if none has come by then.
+    return tagSwings.out !== null || (!tagSwings.hasShown && (hallIndex >= FIRST_TAG_BY.atAnyCost || (hallIndex >= FIRST_TAG_BY.inTheQuiet && services.talk.secondsUntilRested > QUIET_LEFT))) || (glanceAt === null && teller.untilStory > TAG_TAKES);
+  }
+  /** Whoever reads that isn't shown or told anything else before they have done so. */
+  get isReadingTag(): boolean {
+    const { tagSwings, byLamp } = this.ride;
+    return byLamp.heldTag !== null || (this.turnsToTags && tagSwings.out !== null);
+  }
   /** Whoever has a mouse turns to it on their own. A finger that is down holds the picture still. */
   private followTold(dt: number): void {
-    const { ride: { teller: { turnsTo }, isNarrow, isStanding, camera, services: { input, gfx } }, head, look } = this;
+    const { ride: { teller, tagSwings, isNarrow, isStanding, camera, services: { input, gfx } }, head, look } = this;
+    // A scene that nobody speaks of yet can wait for a tag that is out.
+    const turnsTo = teller.speaksOf ?? (tagSwings.out ? new THREE.Vector3().setFromMatrixPosition(tagSwings.out.tag) : teller.turnsTo);
     // All of it is the head's own from the moment that a finger turns that.
     if (head.isDragged) [this.toldOf.isTurnedFrom, this.towardsTold] = [true, 0];
     if (input.held.has("press")) {
@@ -190,7 +210,7 @@ export class DriverView {
     // The view is only led as long as nobody turns it.
     if (isDragging || ride.glanceAt === null) this.turnedFrom = ride.glanceAt;
     const outcome = isNarrow && !head.isDragged ? ride.quests.current?.step.showsAt?.() : null;
-    const lookAt = leaningTo?.at ?? outcome ?? (head.isDragged || (input.byTouch && (ride.glanceAt === this.turnedFrom || Math.abs(head.yaw) > TURNED)) ? null : ride.glanceAt);
+    const lookAt = leaningTo?.at ?? outcome ?? (head.isDragged || (input.byTouch && (ride.glanceAt === this.turnedFrom || Math.abs(head.yaw) > TURNED) || this.isReadingTag) ? null : ride.glanceAt);
     if (lookAt) {
       const to = lookAt.clone().sub(camera.position);
       yaw = Math.atan2(-to.x, -to.z) + yaw * 0.12;

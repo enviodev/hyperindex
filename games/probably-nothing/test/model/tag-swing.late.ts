@@ -77,7 +77,7 @@ test("whoever leans in to a tag has all of it before their eyes, on its string a
 });
 test("what is drawn follows: each tag that is away hangs on a string from its bulb to its corner, and shows another side once it has turned", { timeout: 120_000 }, async () => {
   const world = await opening;
-  world.startAgain({});
+  world.startAgain({ size: SCREENS.computer });
   const ride = await world.ride("head"), wrong = new Set<string>(), sides = new Map<ThingRecord, Set<string>>();
   const drawn = ride.scene.getObjectByName("tags")!.children[0] as THREE.InstancedMesh, matrix = new THREE.Matrix4();
   const records = ride.tunnel.halls.flatMap(({ records: all }) => all).filter(({ data }) => hasTwoFaces(data));

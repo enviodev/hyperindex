@@ -87,8 +87,8 @@ export class RideStoryteller {
   }
   update(dt: number): void {
     this.sincePoke += dt;
-    const { hasHandsFull, services: { talk } } = this.ride;
-    this.told.update(dt, { isBusy: talk.busy || hasHandsFull, isResting: talk.isResting, isFreeForThings: talk.busy && talk.isFreeForThings && !hasHandsFull, find: (about, hall, isAsked) => this.find(about, hall, isAsked) });
+    const { hasHandsFull, view, services: { talk } } = this.ride;
+    this.told.update(dt, { isBusy: talk.busy || hasHandsFull, isResting: talk.isResting || view.isReadingTag, isFreeForThings: talk.busy && talk.isFreeForThings && !hasHandsFull, find: (about, hall, isAsked) => this.find(about, hall, isAsked) });
   }
   /** Says something about what has just been touched or read, if nobody speaks and no scene is about to be told. */
   answer(lines: RideLines["lines"], onlyEver = false): void {

@@ -719,8 +719,8 @@ export class Ride implements Place {
     byLamp.lightTheJob(dt);
     byLamp.read(dt);
     this.tagSwings.update(dt, byLamp.targets(), {
-      camera: this.services.gfx.camera, height: input.size.height, isStill: this.services.gfx.reducedMotion, speed: this.speed, isListening: this.teller.says === "story",
-      isBusy: this.hasHandsFull || this.isStuck || this.fast || (!byLamp.heldTag && this.temptations.some(({ isNear }) => isNear)), leansTo: this.hands.leaningTo?.id ?? null, holds: byLamp.heldTag, lampFrom: (at) => byLamp.angleTo(at), sees: (tag) => byLamp.seesTag(tag),
+      camera: this.services.gfx.camera, height: input.size.height, isStill: this.services.gfx.reducedMotion, speed: this.speed, isListening: this.teller.says === "story" || (this.isNarrow && !view.turnsToTags),
+      isBusy: this.hasHandsFull || this.isStuck || this.fast || (!byLamp.heldTag && this.temptations.some(({ isNear }) => isNear)), leansTo: this.hands.leaningTo?.id ?? null, holds: byLamp.heldTag, isNarrow: this.isNarrow, isHeldBack: this.teller.tellsOf !== null, turnsToTags: view.turnsToTags, lampFrom: (at) => byLamp.angleTo(at), sees: (tag) => byLamp.seesTag(tag),
     });
     const index = this.hallIndex;
     if (index !== this.lastHall) {

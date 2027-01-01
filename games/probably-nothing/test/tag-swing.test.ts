@@ -131,7 +131,7 @@ function ride({ seconds, lamp, isBusy = () => false, isClear = () => true, isSti
   for (; second < seconds; second += FRAME) {
     const camera = cameraAt(-2 * second, "computer");
     const on = lamp(second), held = holds(second);
-    const onlooker: Onlooker = { camera, height: 720, isStill, speed: 2, isListening, isBusy: isBusy(second), leansTo: null, holds: held === null ? null : records[held]!, sees: () => isClear(second), lampFrom: (place) => (on !== null && records[on]!.position.z === place.z ? 0 : on !== null && Math.abs(records[on]!.position.x - place.x) < 1.6 ? 0 : 0.6) };
+    const onlooker: Onlooker = { camera, height: 720, isStill, speed: 2, isListening, isBusy: isBusy(second), leansTo: null, isNarrow: false, isHeldBack: false, turnsToTags: false, holds: held === null ? null : records[held]!, sees: () => isClear(second), lampFrom: (place) => (on !== null && records[on]!.position.z === place.z ? 0 : on !== null && Math.abs(records[on]!.position.x - place.x) < 1.6 ? 0 : 0.6) };
     const before = swings.out;
     swings.onMissed = (record) => missed.push({ of: records.indexOf(record), isInPicture: isInPicture(record.tag, camera) });
     swings.update(FRAME, records, onlooker);
