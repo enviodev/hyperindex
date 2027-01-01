@@ -16,6 +16,8 @@ export const KINDS = {
   "far-toot": { isForQuietRides: true },
   /** A handle goes a bit of its way, to show that it can. */
   "stir": { isForQuietRides: true },
+  /** Washing over the line swings in the draught of the wagon. */
+  "washing": { isForQuietRides: true },
   /** More cats. */
   "litter": { isForQuietRides: false },
   "dust-picture": { isForQuietRides: false },

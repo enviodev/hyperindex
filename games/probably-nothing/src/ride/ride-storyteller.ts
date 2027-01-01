@@ -24,8 +24,6 @@ const TURNS_FROM = 16;
 const BESIDE_PICTURE = 1.6;
 /** Metres back from which somebody wants to be told once more. Less is only the wagon, which goes up to whatever is looked at. */
 const WENT_BACK = 3;
-/** Metres before a job from which its tray comes down, and somebody may say what is on it. */
-const WORK_COMES_FROM = 13;
 /** Metres that the last words stay up for, once the wagon goes on. */
 const LEFT_UP_FOR = 5;
 /** Seconds from one press to the next that make it two at once. */
@@ -208,10 +206,11 @@ export class RideStoryteller {
         continue;
       }
       const { stop } = this.sceneAt(about as SceneAbout, hall);
-      if (stop && stop.z - z < TOLD_UNTIL && !toldHere.has(sceneId({ about, hall }))) yield stop.z + stop.toldFrom;
+      if (stop && stop.z - z < TOLD_UNTIL && !toldHere.has(sceneId({ about, hall }))) yield stop.z + this.reachOf(stop, lines);
     }
     if (quests.current?.job.stopAt === null) yield z;
-    yield (stopAt ?? -Infinity) + WORK_COMES_FROM;
+    // Nobody says what there is to do before the wagon stands there.
+    yield stopAt ?? -Infinity;
     yield dressingUp?.stopAt ?? -Infinity;
     yield end;
   }

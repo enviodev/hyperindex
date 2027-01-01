@@ -13,6 +13,7 @@ import { load as stageLight } from "./extras/stage-light.ts";
 import { load as telephoneWire } from "./extras/telephone-wire.ts";
 import { load as thrownToy } from "./extras/thrown-toy.ts";
 import { load as towers } from "./extras/towers.ts";
+import { load as washing } from "./extras/washing.ts";
 import { load as whileYouLookAway } from "./extras/while-you-look-away.ts";
 import { load as woodSounds } from "./extras/wood-sounds.ts";
 import type { Ride } from "./ride.ts";
@@ -54,6 +55,7 @@ export const EXTRAS = {
   "wood-sounds": woodSounds,
   "next-ride-files": nextRideFiles,
   "papers-in-the-draught": papersInTheDraught,
+  washing,
 } as const satisfies Record<string, LoadExtra>;
 
 /** All that there are on this ride. */

@@ -49,8 +49,8 @@ function wrongWith(ride: RideId, things: readonly NewThing[], book: readonly Ent
     ...(shut.has(thing.hall) ? [said(thing, `that hall is ${shut.get(thing.hall)}`)] : []),
     ...(thing.hall === 0 && (thing.into[0] + thing.into[1]) / 2 < 7 ? [said(thing, "nobody looks there yet while the first line is said")] : []),
     ...(thing.hall >= halls || thing.into[0] < 0 || thing.into[1] > HALL_LENGTH ? [said(thing, "it is in no hall")] : []),
-    // The wagon comes by.
-    ...(thing.x[0] < 0.9 && !thing.isLight ? [said(thing, "the wagon would touch it")] : []),
+    // The wagon comes by, and who stands up in it is no taller than this.
+    ...(thing.x[0] < 0.9 && thing.y[0] < 2.2 && !thing.isLight ? [said(thing, "the wagon would touch it")] : []),
     ...(!thing.isLight && book.some((entry) => entry.kind === "approach" && gapOf(thing, entry) < 0) ? [said(thing, "nothing stands so shortly before a job")] : []),
   ]);
 }

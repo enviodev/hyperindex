@@ -104,6 +104,9 @@ const tower = (hall: number, side: -1 | 1, into: number, duck: string) => ({ wha
 const DUST = 0.95;
 const dust = (hall: number, side: -1 | 1, what: string, { x, y, into }: Record<"x" | "y" | "into", number>) => ({ what: `${what} in the dust`, hall, side, into: around(into, DUST / 2), x: around(x, DUST / 2), y: around(y, DUST / 2), needs: "spot", asks: true, isLight: true }) satisfies NewThing;
 
+/** On a string from wall to wall, so high that nobody on the wagon touches it. */
+const washing = (hall: number, into: number) => ({ what: "washing over the line", hall, side: 0, into: around(into, 0.25), x: [-1.2, 1.2], y: [2.3, 3.3], needs: "spot", asks: true, isBuilt: true }) satisfies NewThing;
+
 /** At most one in a hall, none where there is a job to do, and none where it is sad. In the first hall of a ride it stands past 7 m, for the first line is said there. Whoever wants another place changes it here first, and test/hall-book.test.ts says whether it is free. */
 export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
   genesis: [
@@ -113,15 +116,15 @@ export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
     // Between the hole at its end and the print, which goes to hall 6.
     snail(7, 1, 2.4, 3.13),
   ],
-  dao: [card(5, -1, 2, 3.13)],
+  dao: [washing(3, 8.5), card(5, -1, 2, 3.13)],
   kitties: [plant(1, -1, 5.9, 1), { ...snail(6, 1, 2.1, 3.24), what: "the snail, and its launch", asks: true }],
   defi: [
     // Ines's envelope lies on the left.
     tower(0, 1, 7.5, "red"),
     card(1, -1, 2, 3.2),
   ],
-  jpegs: [card(2, -1, 2, 3.02), { what: "sixteen pictures in a row, and a duck", hall: 3, side: -1, into: [2.9, 8.8], x: [1.15, 1.55], y: [0, 0.6] }],
-  peg: [],
+  jpegs: [card(2, -1, 2, 3.02), { what: "sixteen pictures in a row, and a duck", hall: 3, side: -1, into: [2.9, 8.8], x: [1.15, 1.55], y: [0, 0.6] }, washing(4, 8.5)],
+  peg: [washing(2, 8.5), washing(4, 4.5)],
   merge: [
     // It stands between two of the computers.
     plant(1, -1, 5.9, 1.4),
@@ -129,9 +132,10 @@ export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
     { ...snail(2, -1, 2.1, 3.24), what: "the snail with a plaster" },
     // It takes 3 s, for on an upright phone the hole is in the picture no longer than that.
     { what: "something large goes past the sun", hall: 3, side: -1, into: [8.3, 9.6], x: [OUTSIDE, 3.6], y: [1.7, 3.2], needs: "spot", asks: true, isLight: true, begins: [2.35, 2.5] },
+    washing(4, 9.5),
   ],
-  halt: [card(2, 1, 3, 3.2)],
-  weekend: [snail(2, -1, 4.8, 3.13)],
+  halt: [card(2, 1, 3, 3.2), washing(5, 10.5)],
+  weekend: [snail(2, -1, 4.8, 3.13), washing(6, 4.5)],
   letters: [
     { what: "a duck that moves when nobody looks", hall: 0, side: 1, into: [4.7, 11.3], x: [1.5, 2.5], y: [0, 0.4], asks: true },
     card(2, -1, 2, 2.9),
@@ -142,7 +146,7 @@ export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
     { ...dust(3, 1, "an egg", { x: 1.2, y: 0.83, into: 6.6 }), isBuilt: true },
     plant(6, -1, 7.4, 2.1),
   ],
-  locks: [snail(3, 1, 5.2, 3.13)],
+  locks: [snail(3, 1, 5.2, 3.13), washing(4, 8.5)],
   morning: [
     tower(3, -1, 6.5, "yellow"),
     { ...snail(5, 1, 5.2, 3.13), what: "the snail on the moon", y: [1.8, 3] },
