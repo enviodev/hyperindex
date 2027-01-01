@@ -19,16 +19,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2100,
-        "no-lurch": 2100,
-        "looks-ahead": 2100,
+        "no-jolt": 2159,
+        "no-lurch": 2159,
+        "looks-ahead": 2159,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 2100,
+        "always-something": 2159,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -37,16 +37,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3237,
-        "no-lurch": 3237,
-        "looks-ahead": 3237,
+        "no-jolt": 2817,
+        "no-lurch": 2817,
+        "looks-ahead": 2817,
         "story-unbroken": 4,
-        "quiet": 9,
-        "one-voice": 9,
+        "quiet": 8,
+        "one-voice": 8,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3237,
+        "always-something": 2817,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -110,16 +110,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3127,
-        "no-lurch": 3127,
-        "looks-ahead": 3127,
+        "no-jolt": 2727,
+        "no-lurch": 2727,
+        "looks-ahead": 2727,
         "story-unbroken": 5,
-        "quiet": 9,
-        "one-voice": 9,
+        "quiet": 8,
+        "one-voice": 8,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3127,
+        "always-something": 2727,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -148,15 +148,15 @@
   "peg": {
     "by mouse": {
       "counts": {
-        "no-jolt": 1934,
-        "no-lurch": 1934,
-        "looks-ahead": 1934,
+        "no-jolt": 1959,
+        "no-lurch": 1959,
+        "looks-ahead": 1959,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 11,
-        "always-something": 1934,
+        "always-something": 1959,
         "asked-in-time": 1,
         "covered": 3,
         "costs": 1
@@ -165,16 +165,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 1934,
-        "no-lurch": 1934,
-        "looks-ahead": 1934,
+        "no-jolt": 1959,
+        "no-lurch": 1959,
+        "looks-ahead": 1959,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 15,
         "nothing-left": 1,
-        "always-something": 1934,
+        "always-something": 1959,
         "asked-in-time": 1,
         "covered": 3,
         "costs": 1
@@ -183,16 +183,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 2982,
-        "no-lurch": 2982,
-        "looks-ahead": 2982,
+        "no-jolt": 2577,
+        "no-lurch": 2577,
+        "looks-ahead": 2577,
         "story-unbroken": 4,
-        "quiet": 9,
-        "one-voice": 9,
+        "quiet": 8,
+        "one-voice": 8,
         "calm-lamps": 10,
         "calm-light": 11,
         "nothing-left": 1,
-        "always-something": 2982,
+        "always-something": 2577,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -221,15 +221,15 @@
   "halt": {
     "by mouse": {
       "counts": {
-        "no-jolt": 1888,
-        "no-lurch": 1888,
-        "looks-ahead": 1888,
+        "no-jolt": 1909,
+        "no-lurch": 1909,
+        "looks-ahead": 1909,
         "story-unbroken": 4,
         "quiet": 6,
         "one-voice": 6,
         "calm-lamps": 10,
         "calm-light": 12,
-        "always-something": 1888,
+        "always-something": 1909,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -238,16 +238,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 1889,
-        "no-lurch": 1889,
-        "looks-ahead": 1889,
+        "no-jolt": 1910,
+        "no-lurch": 1910,
+        "looks-ahead": 1910,
         "story-unbroken": 4,
         "quiet": 6,
         "one-voice": 6,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 1889,
+        "always-something": 1910,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -256,16 +256,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 2922,
-        "no-lurch": 2922,
-        "looks-ahead": 2922,
+        "no-jolt": 2517,
+        "no-lurch": 2517,
+        "looks-ahead": 2517,
         "story-unbroken": 4,
-        "quiet": 9,
-        "one-voice": 9,
+        "quiet": 8,
+        "one-voice": 8,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 2922,
+        "always-something": 2517,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -294,15 +294,15 @@
   "letters": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2182,
-        "no-lurch": 2182,
-        "looks-ahead": 2182,
+        "no-jolt": 2220,
+        "no-lurch": 2220,
+        "looks-ahead": 2220,
         "story-unbroken": 5,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 11,
         "calm-light": 15,
-        "always-something": 2182,
+        "always-something": 2220,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -311,16 +311,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2189,
-        "no-lurch": 2189,
-        "looks-ahead": 2189,
+        "no-jolt": 2227,
+        "no-lurch": 2227,
+        "looks-ahead": 2227,
         "story-unbroken": 5,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 11,
         "calm-light": 15,
         "nothing-left": 1,
-        "always-something": 2189,
+        "always-something": 2227,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -328,24 +328,24 @@
       "known": {
         "no-lurch": {
           "hall 2: view": {
-            "times": 2,
-            "worst": 1.023
+            "times": 1,
+            "worst": 1.004
           }
         }
       }
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3291,
-        "no-lurch": 3291,
-        "looks-ahead": 3291,
+        "no-jolt": 2901,
+        "no-lurch": 2901,
+        "looks-ahead": 2901,
         "story-unbroken": 5,
-        "quiet": 11,
-        "one-voice": 11,
+        "quiet": 10,
+        "one-voice": 10,
         "calm-lamps": 11,
         "calm-light": 15,
         "nothing-left": 1,
-        "always-something": 3291,
+        "always-something": 2901,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -373,15 +373,15 @@
   "locks": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2210,
-        "no-lurch": 2210,
-        "looks-ahead": 2210,
+        "no-jolt": 2212,
+        "no-lurch": 2212,
+        "looks-ahead": 2212,
         "story-unbroken": 3,
         "quiet": 10,
         "one-voice": 10,
         "calm-lamps": 11,
         "calm-light": 20,
-        "always-something": 2210,
+        "always-something": 2212,
         "asked-in-time": 1,
         "payoff": 3,
         "covered": 2,
@@ -391,23 +391,23 @@
         "no-lurch": {
           "hall 5: view": {
             "times": 1,
-            "worst": 1.719
+            "worst": 1.717
           }
         }
       }
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2211,
-        "no-lurch": 2211,
-        "looks-ahead": 2211,
+        "no-jolt": 2213,
+        "no-lurch": 2213,
+        "looks-ahead": 2213,
         "story-unbroken": 3,
         "quiet": 10,
         "one-voice": 10,
         "calm-lamps": 11,
         "calm-light": 20,
         "nothing-left": 1,
-        "always-something": 2211,
+        "always-something": 2213,
         "asked-in-time": 1,
         "payoff": 3,
         "covered": 2,
@@ -417,23 +417,23 @@
         "no-lurch": {
           "hall 5: view": {
             "times": 1,
-            "worst": 1.583
+            "worst": 1.581
           }
         }
       }
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3345,
-        "no-lurch": 3345,
-        "looks-ahead": 3345,
+        "no-jolt": 2925,
+        "no-lurch": 2925,
+        "looks-ahead": 2925,
         "story-unbroken": 3,
-        "quiet": 14,
-        "one-voice": 14,
+        "quiet": 13,
+        "one-voice": 13,
         "calm-lamps": 11,
         "calm-light": 20,
         "nothing-left": 1,
-        "always-something": 3345,
+        "always-something": 2925,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -485,16 +485,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2033,
-        "no-lurch": 2033,
-        "looks-ahead": 2033,
+        "no-jolt": 2094,
+        "no-lurch": 2094,
+        "looks-ahead": 2094,
         "story-unbroken": 7,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 10,
         "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 2033,
+        "always-something": 2094,
         "covered": 3,
         "costs": 1
       },
@@ -502,16 +502,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3098,
-        "no-lurch": 3098,
-        "looks-ahead": 3098,
+        "no-jolt": 2678,
+        "no-lurch": 2678,
+        "looks-ahead": 2678,
         "story-unbroken": 7,
-        "quiet": 11,
-        "one-voice": 11,
+        "quiet": 10,
+        "one-voice": 10,
         "calm-lamps": 10,
         "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 3098,
+        "always-something": 2678,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -556,16 +556,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 1920,
-        "no-lurch": 1920,
-        "looks-ahead": 1920,
+        "no-jolt": 1926,
+        "no-lurch": 1926,
+        "looks-ahead": 1926,
         "story-unbroken": 3,
         "quiet": 5,
         "one-voice": 5,
         "calm-lamps": 10,
         "calm-light": 11,
         "nothing-left": 1,
-        "always-something": 1920,
+        "always-something": 1926,
         "covered": 3,
         "costs": 1
       },
@@ -573,16 +573,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3102,
-        "no-lurch": 3102,
-        "looks-ahead": 3102,
+        "no-jolt": 2682,
+        "no-lurch": 2682,
+        "looks-ahead": 2682,
         "story-unbroken": 3,
-        "quiet": 8,
-        "one-voice": 8,
+        "quiet": 7,
+        "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3102,
+        "always-something": 2682,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -611,15 +611,15 @@
   "jpegs": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2164,
-        "no-lurch": 2164,
-        "looks-ahead": 2164,
+        "no-jolt": 2256,
+        "no-lurch": 2256,
+        "looks-ahead": 2256,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 14,
-        "always-something": 2164,
+        "always-something": 2256,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -628,16 +628,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2171,
-        "no-lurch": 2171,
-        "looks-ahead": 2171,
+        "no-jolt": 2263,
+        "no-lurch": 2263,
+        "looks-ahead": 2263,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 2171,
+        "always-something": 2263,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -646,16 +646,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3250,
-        "no-lurch": 3250,
-        "looks-ahead": 3250,
+        "no-jolt": 2890,
+        "no-lurch": 2890,
+        "looks-ahead": 2890,
         "story-unbroken": 4,
-        "quiet": 8,
-        "one-voice": 8,
+        "quiet": 7,
+        "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 3250,
+        "always-something": 2890,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -663,7 +663,7 @@
         "no-lurch": {
           "hall 6: view": {
             "times": 1,
-            "worst": 2.694
+            "worst": 2.693
           }
         }
       }
@@ -733,16 +733,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3387,
-        "no-lurch": 3387,
-        "looks-ahead": 3387,
+        "no-jolt": 2967,
+        "no-lurch": 2967,
+        "looks-ahead": 2967,
         "story-unbroken": 5,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 10,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 3387,
+        "always-something": 2967,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -771,15 +771,15 @@
   "weekend": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2003,
-        "no-lurch": 2003,
-        "looks-ahead": 2003,
+        "no-jolt": 2027,
+        "no-lurch": 2027,
+        "looks-ahead": 2027,
         "story-unbroken": 3,
         "quiet": 5,
         "one-voice": 5,
         "calm-lamps": 10,
         "calm-light": 13,
-        "always-something": 2003,
+        "always-something": 2027,
         "asked-in-time": 1,
         "covered": 3,
         "costs": 1
@@ -788,16 +788,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2008,
-        "no-lurch": 2008,
-        "looks-ahead": 2008,
+        "no-jolt": 2032,
+        "no-lurch": 2032,
+        "looks-ahead": 2032,
         "story-unbroken": 3,
         "quiet": 6,
         "one-voice": 6,
         "calm-lamps": 10,
         "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 2008,
+        "always-something": 2032,
         "asked-in-time": 1,
         "covered": 3,
         "costs": 1
@@ -806,16 +806,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3168,
-        "no-lurch": 3168,
-        "looks-ahead": 3168,
+        "no-jolt": 2763,
+        "no-lurch": 2763,
+        "looks-ahead": 2763,
         "story-unbroken": 3,
-        "quiet": 8,
-        "one-voice": 8,
+        "quiet": 7,
+        "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 3168,
+        "always-something": 2763,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -851,15 +851,15 @@
   "head": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2468,
-        "no-lurch": 2468,
-        "looks-ahead": 2468,
+        "no-jolt": 2473,
+        "no-lurch": 2473,
+        "looks-ahead": 2473,
         "story-unbroken": 3,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 13,
         "calm-light": 18,
-        "always-something": 2468,
+        "always-something": 2473,
         "asked-in-time": 1,
         "covered": 3,
         "costs": 1
@@ -868,16 +868,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2468,
-        "no-lurch": 2468,
-        "looks-ahead": 2468,
+        "no-jolt": 2473,
+        "no-lurch": 2473,
+        "looks-ahead": 2473,
         "story-unbroken": 3,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 13,
         "calm-light": 19,
         "nothing-left": 1,
-        "always-something": 2468,
+        "always-something": 2473,
         "asked-in-time": 1,
         "covered": 3,
         "costs": 1
@@ -886,16 +886,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3986,
-        "no-lurch": 3986,
-        "looks-ahead": 3986,
+        "no-jolt": 3581,
+        "no-lurch": 3581,
+        "looks-ahead": 3581,
         "story-unbroken": 3,
-        "quiet": 12,
-        "one-voice": 12,
+        "quiet": 11,
+        "one-voice": 11,
         "calm-lamps": 13,
         "calm-light": 19,
         "nothing-left": 1,
-        "always-something": 3986,
+        "always-something": 3581,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -931,7 +931,7 @@
         "quiet": 14,
         "one-voice": 14,
         "calm-lamps": 13,
-        "calm-light": 28,
+        "calm-light": 29,
         "always-something": 4686,
         "asked-in-time": 1,
         "payoff": 1,
@@ -942,16 +942,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 4690,
-        "no-lurch": 4690,
-        "looks-ahead": 4690,
+        "no-jolt": 4721,
+        "no-lurch": 4721,
+        "looks-ahead": 4721,
         "story-unbroken": 4,
         "quiet": 14,
         "one-voice": 14,
         "calm-lamps": 13,
         "calm-light": 29,
         "nothing-left": 1,
-        "always-something": 4690,
+        "always-something": 4721,
         "asked-in-time": 1,
         "payoff": 1,
         "covered": 4,
@@ -961,23 +961,23 @@
         "covered": {
           "hall 0: the scene of hall 1": {
             "times": 1,
-            "worst": 0.73
+            "worst": 0.723
           }
         }
       }
     },
     "only looks": {
       "counts": {
-        "no-jolt": 6612,
-        "no-lurch": 6612,
-        "looks-ahead": 6612,
+        "no-jolt": 6165,
+        "no-lurch": 6165,
+        "looks-ahead": 6165,
         "story-unbroken": 4,
         "quiet": 18,
         "one-voice": 18,
         "calm-lamps": 13,
         "calm-light": 28,
         "nothing-left": 1,
-        "always-something": 6612,
+        "always-something": 6165,
         "asked-in-time": 1,
         "costs": 1
       },

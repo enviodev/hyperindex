@@ -37,7 +37,7 @@ const LOOKS_DOWN = { atWagon: 0.09, atWorld: -0.06, beforeJob: 7, beforeEnd: 6, 
 /** How closely the picture follows the finger that drags it. */
 const DRAGGED = 30;
 /** Radians a second at which the picture turns by itself, to a side and up or down. With what the wagon rocks on top it stays under 21 and 6 degrees: more makes people sick. */
-const TURNS_AT_MOST = { yaw: THREE.MathUtils.degToRad(18), pitch: THREE.MathUtils.degToRad(4), withBend: THREE.MathUtils.degToRad(20.5) };
+const TURNS_AT_MOST = { yaw: THREE.MathUtils.degToRad(18), pitch: THREE.MathUtils.degToRad(4), withBend: THREE.MathUtils.degToRad(20) };
 /** An upright picture is so narrow that what is told of goes out at its side metres before the wagon is there. The head follows it, and no further round than that. */
 const FOLLOWS_TOLD = { most: 0.5, rate: 3 };
 /** Metres from what was told of to what is another scene, and not a part of the same one that has moved. */

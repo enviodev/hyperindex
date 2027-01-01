@@ -3,7 +3,7 @@ import { ENVELOPES } from "../../story/script.ts";
 import { REST_SECONDS } from "../../story/talk.ts";
 import { Scales } from "../machines.ts";
 import type { Job, Step } from "../quest.ts";
-import { TrayJob } from "./tray-job.ts";
+import { COMES_DOWN_FROM, TrayJob } from "./tray-job.ts";
 
 const { hall: HALL, line: GM9_SEES_IT } = ENVELOPES.kitties!;
 
@@ -13,6 +13,8 @@ class Envelope extends TrayJob<Scales> {
     ...[2, 3].map((bid): Step => ({ id: `bid-${bid}`, tick: String(bid - 1), isDone: () => this.machine.bid >= bid, act: () => this.machine.next ?? { do: "wait" } })),
     { id: "see", isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
+
+  readonly speaksFrom = this.stopAt + COMES_DOWN_FROM;
 
   constructor() {
     super({ id: "kitties-envelope", page: "kitties", hall: HALL, intoHall: 5.35, trayWords: "please don't push" });

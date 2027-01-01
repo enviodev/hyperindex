@@ -44,6 +44,8 @@ export interface Job {
   claims: [from: number, to: number];
   /** Where the wagon stands still, in line space: `-10.5 * HALL_LENGTH` is the middle of hall 10. Null: it rolls. */
   stopAt: number | null;
+  /** Where somebody already says something about it while the wagon still rolls up. Nobody does, without it. */
+  speaksFrom?: number;
   /** Said before what is on the slip. */
   why: string;
   slip: SlipWords;
@@ -153,6 +155,11 @@ export class Quests {
   /** Where the wagon stands still next, long before it gets there. Null: nowhere. */
   get stopAt(): number | null {
     return this.jobs.slice(this.next).find(({ stopAt }) => stopAt !== null)?.stopAt ?? null;
+  }
+  /** Where somebody may speak of what there is to do next, at the earliest. Null: nowhere. */
+  get speaksFrom(): number | null {
+    const next = this.jobs.slice(this.next).find(({ stopAt }) => stopAt !== null);
+    return next ? next.speaksFrom ?? next.stopAt : null;
   }
   /** What everybody looks at: what is held, or what comes next. Null: the job as a whole. */
   get lookAt(): THREE.Vector3 | null {

@@ -11,7 +11,7 @@ import type { Job, Step } from "../quest.ts";
 /** Far enough into its hall that the note stands beside the tray, and the lamp hangs over it. */
 const INTO_HALL = 3.4;
 /** The tray is on its way down before the wagon has stopped. */
-const COMES_DOWN_FROM = 13;
+export const COMES_DOWN_FROM = 13;
 const LAMP = { working: 1.6, done: 3, over: new THREE.Vector3(0, 1.1, 0.75) };
 
 /** Everything stands as if it were done, in silence. */

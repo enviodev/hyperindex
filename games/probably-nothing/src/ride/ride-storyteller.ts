@@ -189,11 +189,11 @@ export class RideStoryteller {
     if (!talk.busy) return null;
     return talk.saysOnlyOfThings ? "remark" : "story";
   }
-  /** Seconds until somebody may speak without being asked, if the wagon goes on as fast as it usually does. Infinity: nobody has anything to say any more. */
+  /** Seconds until somebody may speak without being asked, if the wagon goes on as it does, and no slower than it usually goes. Infinity: nobody has anything to say any more. */
   get untilStory(): number {
     const { z, services: { talk } } = this.ride;
     const metres = Math.min(...[...this.speaksFrom()].map((place) => Math.max(0, z - place)));
-    return Math.max(talk.secondsUntilRested, metres / CRUISE);
+    return Math.max(talk.secondsUntilRested, metres / Math.max(CRUISE, this.ride.speed));
   }
   /** Every place ahead, or here, from which somebody may begin to speak: a scene or a hall that is told of, the job, the mirror and the end of the line. */
   private *speaksFrom(): Generator<number> {
@@ -209,8 +209,7 @@ export class RideStoryteller {
       if (stop && stop.z - z < TOLD_UNTIL && !toldHere.has(sceneId({ about, hall }))) yield stop.z + this.reachOf(stop, lines);
     }
     if (quests.current?.job.stopAt === null) yield z;
-    // Nobody says what there is to do before the wagon stands there.
-    yield stopAt ?? -Infinity;
+    yield Math.max(stopAt ?? -Infinity, quests.speaksFrom ?? -Infinity);
     yield dressingUp?.stopAt ?? -Infinity;
     yield end;
   }
