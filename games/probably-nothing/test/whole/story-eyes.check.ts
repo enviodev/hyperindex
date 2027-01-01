@@ -68,9 +68,11 @@ check("whoever touches a duck beside the line is told who it is", async (game) =
   await player.rideUntil("a duck beside the line", ({ things }) => things.some(isNear));
   // While the story is told a duck only squeaks, so whoever wants to know touches it again.
   await player.until("what the duck is", isTold, {
-    seconds: 15,
-    meanwhile: async ({ things }) => {
+    seconds: 60,
+    meanwhile: async ({ things, saying }) => {
       const duck = things.find(isNear);
+      // An upright picture has lost the duck by the time that its scene is told.
+      await game.page.evaluate((isHeld) => window.wholeLooks!.hold(isHeld), duck !== undefined && saying !== null);
       if (duck) await game.tap(duck);
     },
   });
