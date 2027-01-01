@@ -12,7 +12,7 @@ interface Now {
   /** Somebody has only just stopped speaking. */
   isResting?: boolean;
   /** Whether it is looked at is only worked out if `isAsked`: it is dear, and most of the time nobody could speak anyway. */
-  find: (about: RideLines["about"], hall: number, isAsked: boolean) => Sighting;
+  find: (about: RideLines["about"], hall: number, isAsked: boolean, lines: readonly Line[]) => Sighting;
 }
 /** Kept between visits: when each line was last said, in seconds of riding. */
 export interface Told {
@@ -106,7 +106,7 @@ export class ToldWhenSeen {
     const ready: { entry: Waiting; at: THREE.Vector3 | null }[] = [];
     for (const entry of [...this.waiting]) {
       const isRemark = entry.kind === "remark";
-      const seen = find(entry.about, entry.hall, !isRemark || mayTell);
+      const seen = find(entry.about, entry.hall, !isRemark || mayTell, entry.lines);
       if (entry.kind === "scene") {
         if (seen.is !== "stop") entry.isToldHere = false;
         else if (!entry.isToldHere && isQuiet) ready.push({ entry, at: seen.at });

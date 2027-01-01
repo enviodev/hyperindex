@@ -1,6 +1,6 @@
 import { approach } from "../engine/math.ts";
 import { BARKS } from "../story/script.ts";
-import { Driver, THERE, type Way } from "./driving.ts";
+import { Driver, restsAt, THERE, type Way } from "./driving.ts";
 import type { Ride } from "./ride.ts";
 import { beside, Steering } from "./steering.ts";
 
@@ -8,6 +8,14 @@ import { beside, Steering } from "./steering.ts";
 const KEY_IGNORED = 3;
 /** Metres after a job in which the tray still hangs there, so that the torch would burn a hole in it. */
 const AT_WORK = 3.2;
+/** Of the speed, what something that holds it back leaves of it. */
+const HOLDS_BACK = 0.5;
+/** Metres a second from which on it is on its way, and doesn't just stand before something that somebody has glanced away from. */
+const UNDER_WAY = 0.6;
+/** How fast what it usually does follows what it does now, in shares a second. */
+const GETS_USUAL = { slower: 0.25, faster: 0.4 };
+/** What it is taken for until anybody knows: on the first metres there is always something to look at. */
+const SETS_OFF_AT = 1.3;
 /** What the lamp uses up in a metre. */
 const DRAINS = 0.0027;
 /** Metres that the wagon rolls for each pixel of the mouse wheel. */
@@ -34,6 +42,8 @@ export class Rolling {
   /** What somebody leans in to or has hold of, in line space. The wagon can't stop at once, and what it has rolled past is still what they mean. */
   private meant: { z: number; place: number | null; from: { x: number; y: number } } | null = null;
   private isRolledPast = false;
+  /** Metres a second, lately. Whoever stops at everything does so at the next thing as well. Where there is work to do everybody stands. */
+  private usualSpeed = SETS_OFF_AT;
 
   constructor(ride: Ride) {
     this.ride = ride;
@@ -42,6 +52,13 @@ export class Rolling {
   /** Somebody has pressed it twice, and has no eyes for anything: nothing beside the line holds the wagon back. */
   get isFast(): boolean {
     return this.driver.isFast;
+  }
+
+  /** Metres that it will have gone on in so many seconds, if the driver goes on as they have until now. */
+  rollsIn(seconds: number): number {
+    const { ride: { z, speed, brakes }, acceleration, driver: { goesTo } } = this;
+    const isHeld = goesTo === null || speed < UNDER_WAY || [...brakes.values()].some((share) => share < HOLDS_BACK);
+    return Math.min(z - (goesTo ?? restsAt({ z, speed, acceleration })), seconds * (isHeld ? Math.min(speed, this.usualSpeed) : this.usualSpeed));
   }
 
   // ---- What the driver wants ----
@@ -152,6 +169,7 @@ export class Rolling {
       [ride.z, ride.speed, this.acceleration] = [next.z, next.speed, next.acceleration];
     }
     const { z, speed } = ride;
+    if (!isPaused && !isStanding) this.usualSpeed = approach(this.usualSpeed, Math.max(0, speed), speed < this.usualSpeed ? GETS_USUAL.slower : GETS_USUAL.faster, dt);
     if (wasMoving && speed === 0) audio.creak(1.3);
     if (!ride.arrived && speed === 0 && z <= ride.end + THERE) ride.arrive();
     ride.charge = Math.max(0, ride.charge - Math.max(0, speed) * dt * DRAINS);

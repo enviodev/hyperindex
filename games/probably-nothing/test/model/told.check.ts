@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { Vector3 } from "three";
 import type { Ride } from "../../src/ride/ride.ts";
 import { STORY } from "../../src/story/script.ts";
-import { outOfSight, type ToldOf, toldOn, tooSmall } from "./told.ts";
+import { SIZES, outOfSight, type ToldOf, toldOn, tooSmall } from "./told.ts";
 import type { Recorder } from "./recording.ts";
 import { openWorld, type World } from "./world.ts";
 
@@ -20,11 +20,11 @@ const smaller = (by: number) => (_: World, ride: Ride): void => {
 
 test("what is told of first, and furthest away, can be made out and is large in the end, and whatever isn't is found", async () => {
   const told = await firstTold();
-  const of = (one: ToldOf) => tooSmall([one], "phone").length;
+  const of = (one: ToldOf) => tooSmall([one], SIZES.phone).length;
   // What there is to spare is worked out, so that the faults are a fifth past the limit and the harmless one a fifth within it.
   const spare = 0.08 / told.first.high;
   expect({
-    now: [...tooSmall([told], "phone"), ...outOfSight([told])],
+    now: [...tooSmall([told], SIZES.phone), ...outOfSight([told])],
     gross: of(await firstTold(smaller(0.3))) > 0,
     justOver: of(await firstTold(smaller(spare / 1.2))) > 0,
     harmless: of(await firstTold(smaller(Math.min(1, spare / 0.8)))),

@@ -26,6 +26,8 @@ export interface ToldOf {
 }
 /** Shares of the height of the picture: a fingertip and a half to make it out, and two or three when all is said. */
 export const SIZES: Record<Screen, { first: number; last: number }> = { computer: { first: 0.1, last: 0.22 }, phone: { first: 0.08, last: 0.14 } };
+/** The same for somebody who stops at everything: nobody can know where they will stand still in the middle of a sentence. */
+export const SIZES_ON_THE_WAY: typeof SIZES = { computer: { first: 0.12, last: 0.12 }, phone: { first: 0.06, last: 0.12 } };
 export const IN_PICTURE = 0.5;
 /** A room or a street has no edge of its own, so somebody who stands there is measured. */
 const SOMEBODY = { high: 1.8, wide: 0.9 };
@@ -140,10 +142,10 @@ export async function toldOn(world: World, recorder: Recorder, { readsWords = fa
   return [...found.values()];
 }
 /** Whatever is too small for a newcomer to know what he means, or out of the picture. */
-export const tooSmall = (told: readonly ToldOf[], screen: Screen): string[] =>
+export const tooSmall = (told: readonly ToldOf[], { first: atFirst, last: atLast }: { first: number; last: number }): string[] =>
   told.flatMap(({ where, text, first, last }) => {
     const says = (when: string, { metres, high, inPicture }: Size, limit: number) => (high >= limit && inPicture >= IN_PICTURE ? [] : [`${where}, "${text}": at the ${when} it is ${high.toFixed(3)} of the picture where ${limit} is the least, ${Math.round(inPicture * 100)}% of it is in the picture, ${metres.toFixed(1)} m away`]);
-    return [...says("first word", first, SIZES[screen].first), ...(last ? says("last word", last, SIZES[screen].last) : [`${where}, "${text}": it was never said to the end`])];
+    return [...says("first word", first, atFirst), ...(last ? says("last word", last, atLast) : [`${where}, "${text}": it was never said to the end`])];
   });
 /** Whatever is named and can't be seen, and whoever is spoken of as he, she, it or they and nobody knows who that is. */
 export const outOfSight = (told: readonly ToldOf[]): string[] =>

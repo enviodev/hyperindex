@@ -14,6 +14,8 @@ import { type Entry, type Sighting, ToldWhenSeen } from "./told-when-seen.ts";
 
 /** Metres past a stop up to which its scene is still told of. */
 const TOLD_UNTIL = 2.5;
+/** Metres before it in which the last word is said, or else whatever it is about is still too small: test/model/told.late.ts measures that. */
+const LAST_WORD_BY = 1;
 /** Metres before it from which it is told of even if it isn't in the picture yet: somebody may be looking elsewhere. */
 const TOLD_UNSEEN_FROM = 3;
 /** Metres before a stop from which a head turns to its scene. */
@@ -30,6 +32,8 @@ const LEFT_UP_FOR = 5;
 const TWICE_WITHIN = 1;
 /** Seconds of rolling before a scene in which nobody begins to speak of anything less. */
 const SOON = 5;
+/** Metres before a stop within which nothing holds up the telling. */
+const NO_ROOM_WITHIN = 4;
 /** Metres from the middle of a thing on a shelf to its edge. */
 const RECORD_RADIUS = 0.2;
 /** Radians beside the way ahead at which something is as far to the side as he looks. */
@@ -88,7 +92,7 @@ export class RideStoryteller {
   update(dt: number): void {
     this.sincePoke += dt;
     const { hasHandsFull, view, services: { talk } } = this.ride;
-    this.told.update(dt, { isBusy: talk.busy || hasHandsFull, isResting: talk.isResting || view.isReadingTag, isFreeForThings: talk.busy && talk.isFreeForThings && !hasHandsFull, find: (about, hall, isAsked) => this.find(about, hall, isAsked) });
+    this.told.update(dt, { isBusy: talk.busy || hasHandsFull, isResting: talk.isResting || view.isReadingTag, isFreeForThings: talk.busy && talk.isFreeForThings && !hasHandsFull, find: (about, hall, isAsked, lines) => this.find(about, hall, isAsked, lines) });
   }
   /** Says something about what has just been touched or read, if nobody speaks and no scene is about to be told. */
   answer(lines: RideLines["lines"], onlyEver = false): void {
@@ -104,14 +108,19 @@ export class RideStoryteller {
     return this.speaksOf ?? this.sceneToCome(TURNS_FROM)?.at ?? null;
   }
   /** The next scene that nobody has been told of and that it is near enough to tell of, or will be in so many metres, and what there is to say about it. Nothing is told of what comes after a job or the mirror. */
-  private sceneToCome(within = 0): { at: THREE.Vector3; lines: readonly Line[] } | null {
+  private sceneToCome(within?: number): { at: THREE.Vector3; lines: readonly Line[]; z: number } | null {
     const { z } = this.ride;
     let next: { at: THREE.Vector3; lines: readonly Line[]; z: number } | null = null;
     for (const { about, hall, lines } of this.told.untoldScenes) {
       const { at, stop } = this.sceneAt(about, hall);
-      if (at && stop && stop.z - z < TOLD_UNTIL && stop.z > z - Math.max(within, stop.toldFrom) && stop.z > this.waitsAt && (!next || stop.z > next.z)) next = { at, lines, z: stop.z };
+      if (at && stop && stop.z - z < TOLD_UNTIL && stop.z > z - (within === undefined ? this.reachOf(stop, lines) : Math.max(within, stop.toldFrom)) && stop.z > this.waitsAt && (!next || stop.z > next.z)) next = { at, lines, z: stop.z };
     }
     return next;
+  }
+  /** Metres before a stop from which its scene is told now. Whoever rolls up to it has it before their eyes when all is said, and whoever stands still for something else would hear of a thing far away. */
+  private reachOf({ toldFrom }: Stop, lines: readonly Line[]): number {
+    const { rolling, services: { talk } } = this.ride;
+    return Math.min(toldFrom, LAST_WORD_BY + rolling.rollsIn(talk.secondsFor(lines)));
   }
   /** What comes after a job tells how it ends, and nobody sees past the mirror. */
   private get waitsAt(): number {
@@ -130,12 +139,17 @@ export class RideStoryteller {
   private get isSceneNext(): boolean {
     return this.sceneToCome() !== null;
   }
+  /** The wagon is so near to a scene that is still to be told that it would have rolled past it before anything else is over. */
+  get isSceneHere(): boolean {
+    const next = this.sceneToCome(0);
+    return next !== null && next.z > this.ride.z - NO_ROOM_WITHIN;
+  }
   /** What a duck says for a laugh would still be going on, or have only just stopped, when there is something to tell. */
   get isStorySoon(): boolean {
     return this.sceneToCome(CRUISE * SOON) !== null;
   }
   /** Where what a line is about is, from here. */
-  private find(about: RideLines["about"], hall: number, isAsked: boolean): Sighting {
+  private find(about: RideLines["about"], hall: number, isAsked: boolean, lines: readonly Line[]): Sighting {
     const { hallIndex, byLamp, view, z } = this.ride;
     if (about === undefined || about === "lamp") {
       if (hallIndex < hall) return { is: "ahead" };
@@ -153,7 +167,7 @@ export class RideStoryteller {
     if (this.toldHere.has(id)) this.toldHere.set(id, furthest);
     // Whoever only looks away hasn't gone, or they would be told the same again as soon as they look.
     if (z - furthest < WENT_BACK) return { is: "stop", at };
-    if (at && stop && stop.z >= this.waitsAt && stop.z - z > -(view.isInPicture(at) ? stop.toldFrom : TOLD_UNSEEN_FROM) && stop.z - z < TOLD_UNTIL) return { is: "stop", at };
+    if (at && stop && stop.z >= this.waitsAt && stop.z - z > -(view.isInPicture(at) ? this.reachOf(stop, lines) : TOLD_UNSEEN_FROM) && stop.z - z < TOLD_UNTIL) return { is: "stop", at };
     this.toldHere.delete(id);
     return { is: "ahead" };
   }

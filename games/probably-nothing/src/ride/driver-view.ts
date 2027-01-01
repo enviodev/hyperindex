@@ -137,12 +137,18 @@ export class DriverView {
     else if (!input.byTouch || !input.held.has("press")) this.looksDown += clamp(approach(this.looksDown, goal, LOOKS_DOWN.rate, dt) - this.looksDown, -LOOKS_DOWN.most * dt, LOOKS_DOWN.most * dt);
     this.wasNarrow = isNarrow;
   }
+  /** It looks wherever the ride turns it, and not where somebody has turned it. */
+  get isLedBySights(): boolean {
+    const { head, ride: { isNarrow, isStanding } } = this;
+    return isNarrow && !isStanding && this.turnsByItself && Math.abs(head.yaw) < TURNED;
+  }
   /** A tag that comes out on its string is turned to, if there is nothing to tell. */
   get turnsToTags(): boolean {
-    const { head, ride: { teller, tagSwings, glanceAt, hallIndex, isNarrow, isStanding, services } } = this;
-    if (!isNarrow || isStanding || !this.turnsByItself || Math.abs(head.yaw) >= TURNED || teller.speaksOf !== null) return false;
+    const { teller, tagSwings, glanceAt, hallIndex, services } = this.ride;
+    if (!this.isLedBySights || teller.speaksOf !== null) return false;
     // The story waits for a tag that is out, and that takes time. It does so for the first one of a ride, if none has come by then.
-    return tagSwings.out !== null || (!tagSwings.hasShown && (hallIndex >= FIRST_TAG_BY.atAnyCost || (hallIndex >= FIRST_TAG_BY.inTheQuiet && services.talk.secondsUntilRested > QUIET_LEFT))) || (glanceAt === null && teller.untilStory > TAG_TAKES);
+    if (tagSwings.out !== null) return true;
+    return !teller.isSceneHere && ((!tagSwings.hasShown && (hallIndex >= FIRST_TAG_BY.atAnyCost || (hallIndex >= FIRST_TAG_BY.inTheQuiet && services.talk.secondsUntilRested > QUIET_LEFT))) || (glanceAt === null && teller.untilStory > TAG_TAKES));
   }
   /** Whoever reads that isn't shown or told anything else before they have done so. */
   get isReadingTag(): boolean {

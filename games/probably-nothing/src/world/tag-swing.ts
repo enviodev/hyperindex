@@ -113,6 +113,8 @@ export interface Onlooker {
   leansTo: unknown;
   /** The view is narrow: what can't be read to its end in it doesn't come out at all. */
   isNarrow: boolean;
+  /** Nobody has turned it to where it looks. */
+  isLed: boolean;
   /** It turns to whatever comes out. In every hall one tag does that without being pointed at. */
   turnsToTags: boolean;
   /** The one that a finger stays on. */
@@ -287,10 +289,10 @@ export class TagSwings {
   private titleSeenOf(record: ThingRecord): number {
     return this.titleSeen.get(record) ?? 0;
   }
-  private angleTo({ tag }: ThingRecord, { lampFrom, leansTo, turnsToTags }: Onlooker): number {
+  private angleTo({ tag }: ThingRecord, { lampFrom, leansTo, isLed }: Onlooker): number {
     if (leansTo === tag) return 0;
     // The lamp goes where the view turns, and nobody has pointed it there.
-    return turnsToTags ? Infinity : lampFrom(center.setFromMatrixPosition(tag));
+    return isLed ? Infinity : lampFrom(center.setFromMatrixPosition(tag));
   }
   /** Large enough to be read soon, and in the picture for long enough. */
   private isWorthIt(record: ThingRecord, isMeant: boolean, onlooker: Onlooker): boolean {
