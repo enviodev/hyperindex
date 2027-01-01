@@ -54,19 +54,19 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 3221,
-        "no-lurch": 3221,
-        "looks-ahead": 3221,
+        "no-jolt": 3093,
+        "no-lurch": 3093,
+        "looks-ahead": 3093,
         "story-unbroken": 4,
-        "quiet": 11,
-        "one-voice": 11,
+        "quiet": 13,
+        "one-voice": 13,
         "calm-lamps": 10,
-        "calm-light": 11,
+        "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3221,
+        "always-something": 3093,
         "asked-in-time": 1,
-        "payoff": 25,
-        "less-motion": 3221,
+        "payoff": 24,
+        "less-motion": 3093,
         "costs": 1
       },
       "known": {}
@@ -92,16 +92,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 1949,
-        "no-lurch": 1949,
-        "looks-ahead": 1949,
+        "no-jolt": 1947,
+        "no-lurch": 1947,
+        "looks-ahead": 1947,
         "story-unbroken": 5,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 1949,
+        "always-something": 1947,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -110,16 +110,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3142,
-        "no-lurch": 3142,
-        "looks-ahead": 3142,
+        "no-jolt": 3127,
+        "no-lurch": 3127,
+        "looks-ahead": 3127,
         "story-unbroken": 5,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3142,
+        "always-something": 3127,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -127,19 +127,19 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 3306,
-        "no-lurch": 3306,
-        "looks-ahead": 3306,
+        "no-jolt": 3239,
+        "no-lurch": 3239,
+        "looks-ahead": 3239,
         "story-unbroken": 5,
         "quiet": 10,
         "one-voice": 10,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3306,
+        "always-something": 3239,
         "asked-in-time": 1,
-        "payoff": 35,
-        "less-motion": 3306,
+        "payoff": 31,
+        "less-motion": 3239,
         "costs": 1
       },
       "known": {}
@@ -215,14 +215,7 @@
         "less-motion": 3070,
         "costs": 1
       },
-      "known": {
-        "quiet": {
-          "hall 5: It was like that before you looked. You did nothing wrong.": {
-            "times": 1,
-            "worst": 0.352
-          }
-        }
-      }
+      "known": {}
     }
   },
   "halt": {
@@ -280,19 +273,19 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 2893,
-        "no-lurch": 2893,
-        "looks-ahead": 2893,
+        "no-jolt": 3483,
+        "no-lurch": 3483,
+        "looks-ahead": 3483,
         "story-unbroken": 4,
-        "quiet": 10,
-        "one-voice": 10,
+        "quiet": 9,
+        "one-voice": 9,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 2893,
+        "always-something": 3483,
         "asked-in-time": 1,
         "payoff": 22,
-        "less-motion": 2893,
+        "less-motion": 3483,
         "costs": 1
       },
       "known": {}
@@ -301,15 +294,15 @@
   "letters": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2204,
-        "no-lurch": 2204,
-        "looks-ahead": 2204,
+        "no-jolt": 2193,
+        "no-lurch": 2193,
+        "looks-ahead": 2193,
         "story-unbroken": 5,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 11,
         "calm-light": 15,
-        "always-something": 2204,
+        "always-something": 2193,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -318,16 +311,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2211,
-        "no-lurch": 2211,
-        "looks-ahead": 2211,
+        "no-jolt": 2200,
+        "no-lurch": 2200,
+        "looks-ahead": 2200,
         "story-unbroken": 5,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 11,
         "calm-light": 15,
         "nothing-left": 1,
-        "always-something": 2211,
+        "always-something": 2200,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -360,18 +353,19 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 3179,
-        "no-lurch": 3179,
-        "looks-ahead": 3179,
+        "no-jolt": 3598,
+        "no-lurch": 3598,
+        "looks-ahead": 3598,
         "story-unbroken": 5,
         "quiet": 11,
         "one-voice": 11,
         "calm-lamps": 11,
-        "calm-light": 13,
+        "calm-light": 15,
         "nothing-left": 1,
-        "always-something": 3179,
-        "payoff": 24,
-        "less-motion": 3179,
+        "always-something": 3598,
+        "asked-in-time": 1,
+        "payoff": 25,
+        "less-motion": 3598,
         "costs": 1
       },
       "known": {}
@@ -380,15 +374,15 @@
   "locks": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2219,
-        "no-lurch": 2219,
-        "looks-ahead": 2219,
+        "no-jolt": 2210,
+        "no-lurch": 2210,
+        "looks-ahead": 2210,
         "story-unbroken": 3,
         "quiet": 10,
         "one-voice": 10,
         "calm-lamps": 11,
-        "calm-light": 14,
-        "always-something": 2219,
+        "calm-light": 20,
+        "always-something": 2210,
         "asked-in-time": 1,
         "payoff": 3,
         "covered": 2,
@@ -405,16 +399,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2222,
-        "no-lurch": 2222,
-        "looks-ahead": 2222,
+        "no-jolt": 2211,
+        "no-lurch": 2211,
+        "looks-ahead": 2211,
         "story-unbroken": 3,
         "quiet": 10,
         "one-voice": 10,
         "calm-lamps": 11,
-        "calm-light": 14,
+        "calm-light": 20,
         "nothing-left": 1,
-        "always-something": 2222,
+        "always-something": 2211,
         "asked-in-time": 1,
         "payoff": 3,
         "covered": 2,
@@ -431,16 +425,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3396,
-        "no-lurch": 3396,
-        "looks-ahead": 3396,
+        "no-jolt": 3345,
+        "no-lurch": 3345,
+        "looks-ahead": 3345,
         "story-unbroken": 3,
-        "quiet": 13,
-        "one-voice": 13,
+        "quiet": 14,
+        "one-voice": 14,
         "calm-lamps": 11,
-        "calm-light": 14,
+        "calm-light": 20,
         "nothing-left": 1,
-        "always-something": 3396,
+        "always-something": 3345,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -455,19 +449,19 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 3266,
-        "no-lurch": 3266,
-        "looks-ahead": 3266,
+        "no-jolt": 3648,
+        "no-lurch": 3648,
+        "looks-ahead": 3648,
         "story-unbroken": 3,
         "quiet": 12,
         "one-voice": 12,
         "calm-lamps": 11,
-        "calm-light": 14,
+        "calm-light": 20,
         "nothing-left": 1,
-        "always-something": 3266,
+        "always-something": 3648,
         "asked-in-time": 1,
-        "payoff": 32,
-        "less-motion": 3266,
+        "payoff": 36,
+        "less-motion": 3648,
         "costs": 1
       },
       "known": {}
@@ -526,19 +520,19 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 2936,
-        "no-lurch": 2936,
-        "looks-ahead": 2936,
+        "no-jolt": 3096,
+        "no-lurch": 3096,
+        "looks-ahead": 3096,
         "story-unbroken": 7,
-        "quiet": 11,
-        "one-voice": 11,
+        "quiet": 10,
+        "one-voice": 10,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 2936,
+        "always-something": 3096,
         "asked-in-time": 1,
         "payoff": 27,
-        "less-motion": 2936,
+        "less-motion": 3096,
         "costs": 1
       },
       "known": {}
@@ -547,15 +541,15 @@
   "kitties": {
     "by mouse": {
       "counts": {
-        "no-jolt": 1906,
-        "no-lurch": 1906,
-        "looks-ahead": 1906,
+        "no-jolt": 1917,
+        "no-lurch": 1917,
+        "looks-ahead": 1917,
         "story-unbroken": 3,
         "quiet": 5,
         "one-voice": 5,
         "calm-lamps": 10,
         "calm-light": 11,
-        "always-something": 1906,
+        "always-something": 1917,
         "covered": 3,
         "costs": 1
       },
@@ -563,16 +557,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 1898,
-        "no-lurch": 1898,
-        "looks-ahead": 1898,
+        "no-jolt": 1920,
+        "no-lurch": 1920,
+        "looks-ahead": 1920,
         "story-unbroken": 3,
         "quiet": 5,
         "one-voice": 5,
         "calm-lamps": 10,
         "calm-light": 11,
         "nothing-left": 1,
-        "always-something": 1898,
+        "always-something": 1920,
         "covered": 3,
         "costs": 1
       },
@@ -597,28 +591,22 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 3620,
-        "no-lurch": 3620,
-        "looks-ahead": 3620,
+        "no-jolt": 3516,
+        "no-lurch": 3516,
+        "looks-ahead": 3516,
         "story-unbroken": 3,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 10,
-        "calm-light": 11,
+        "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3620,
-        "payoff": 28,
-        "less-motion": 3620,
+        "always-something": 3516,
+        "asked-in-time": 1,
+        "payoff": 30,
+        "less-motion": 3516,
         "costs": 1
       },
-      "known": {
-        "always-something": {
-          "hall 3: nothing": {
-            "times": 1,
-            "worst": 12.3
-          }
-        }
-      }
+      "known": {}
     }
   },
   "jpegs": {
@@ -683,19 +671,19 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 3130,
-        "no-lurch": 3130,
-        "looks-ahead": 3130,
+        "no-jolt": 3183,
+        "no-lurch": 3183,
+        "looks-ahead": 3183,
         "story-unbroken": 4,
-        "quiet": 11,
-        "one-voice": 11,
+        "quiet": 10,
+        "one-voice": 10,
         "calm-lamps": 10,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 3130,
+        "always-something": 3183,
         "asked-in-time": 1,
-        "payoff": 25,
-        "less-motion": 3130,
+        "payoff": 23,
+        "less-motion": 3183,
         "costs": 1
       },
       "known": {}
@@ -763,19 +751,19 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 2717,
-        "no-lurch": 2717,
-        "looks-ahead": 2717,
+        "no-jolt": 2966,
+        "no-lurch": 2966,
+        "looks-ahead": 2966,
         "story-unbroken": 5,
-        "quiet": 12,
-        "one-voice": 12,
+        "quiet": 11,
+        "one-voice": 11,
         "calm-lamps": 10,
         "calm-light": 11,
         "nothing-left": 1,
-        "always-something": 2717,
+        "always-something": 2966,
         "asked-in-time": 1,
-        "payoff": 23,
-        "less-motion": 2717,
+        "payoff": 20,
+        "less-motion": 2966,
         "costs": 1
       },
       "known": {}
@@ -916,19 +904,19 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 4229,
-        "no-lurch": 4229,
-        "looks-ahead": 4229,
+        "no-jolt": 4184,
+        "no-lurch": 4184,
+        "looks-ahead": 4184,
         "story-unbroken": 3,
         "quiet": 13,
         "one-voice": 13,
         "calm-lamps": 13,
-        "calm-light": 18,
+        "calm-light": 19,
         "nothing-left": 1,
-        "always-something": 4229,
+        "always-something": 4184,
         "asked-in-time": 1,
-        "payoff": 34,
-        "less-motion": 4229,
+        "payoff": 33,
+        "less-motion": 4184,
         "costs": 1
       },
       "known": {}
@@ -937,15 +925,15 @@
   "morning": {
     "by mouse": {
       "counts": {
-        "no-jolt": 4692,
-        "no-lurch": 4692,
-        "looks-ahead": 4692,
+        "no-jolt": 4686,
+        "no-lurch": 4686,
+        "looks-ahead": 4686,
         "story-unbroken": 4,
         "quiet": 14,
         "one-voice": 14,
         "calm-lamps": 13,
         "calm-light": 28,
-        "always-something": 4692,
+        "always-something": 4686,
         "asked-in-time": 1,
         "payoff": 1,
         "covered": 4,
@@ -955,16 +943,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 4696,
-        "no-lurch": 4696,
-        "looks-ahead": 4696,
+        "no-jolt": 4690,
+        "no-lurch": 4690,
+        "looks-ahead": 4690,
         "story-unbroken": 4,
         "quiet": 14,
         "one-voice": 14,
         "calm-lamps": 13,
         "calm-light": 29,
         "nothing-left": 1,
-        "always-something": 4696,
+        "always-something": 4690,
         "asked-in-time": 1,
         "payoff": 1,
         "covered": 4,
@@ -981,16 +969,16 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 6635,
-        "no-lurch": 6635,
-        "looks-ahead": 6635,
+        "no-jolt": 6612,
+        "no-lurch": 6612,
+        "looks-ahead": 6612,
         "story-unbroken": 4,
         "quiet": 18,
         "one-voice": 18,
         "calm-lamps": 13,
         "calm-light": 28,
         "nothing-left": 1,
-        "always-something": 6635,
+        "always-something": 6612,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -998,29 +986,22 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 5360,
-        "no-lurch": 5360,
-        "looks-ahead": 5360,
+        "no-jolt": 5106,
+        "no-lurch": 5106,
+        "looks-ahead": 5106,
         "story-unbroken": 4,
-        "quiet": 20,
-        "one-voice": 20,
+        "quiet": 22,
+        "one-voice": 22,
         "calm-lamps": 13,
         "calm-light": 27,
         "nothing-left": 1,
-        "always-something": 5360,
+        "always-something": 5106,
         "asked-in-time": 1,
-        "payoff": 33,
-        "less-motion": 5360,
+        "payoff": 32,
+        "less-motion": 5106,
         "costs": 1
       },
-      "known": {
-        "payoff": {
-          "hall 0: gm9 (ratchet)": {
-            "times": 1,
-            "worst": 99
-          }
-        }
-      }
+      "known": {}
     }
   }
 }
