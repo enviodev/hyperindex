@@ -34,7 +34,9 @@ test("a toy that is tapped makes every duck give that it hits, and at least seve
       const { touch } = ride.ducks;
       let first: { key: string; hasRoom: boolean } | null = null;
       ride.ducks.touch = (i, by) => {
-        first ??= { key: ride.people.drawn[i]!.key, hasRoom: by!.room.free.length > 0 };
+        const { key, isBusy } = ride.people.drawn[i]!;
+        // Whoever a scene is about never falls, whatever room there is.
+        first ??= { key, hasRoom: !isBusy && by!.room.free.length > 0 };
         touch.call(ride.ducks, i, by);
       };
       let [leans, squashed] = [0, 0];

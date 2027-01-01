@@ -106,8 +106,7 @@
  },
  "kitties": {
   "print: CAN PURR": {
-   "too short a time on a computer": 1.83,
-   "too short a time on a phone": 1
+   "too short a time on a phone": 1.07
   },
   "print: LAST BALL": {
    "too short a time on a phone": 1.73
@@ -123,8 +122,7 @@
    "too short a time on a phone": 1.73
   },
   "print: sound sold apart": {
-   "too short a time on a computer": 1.83,
-   "too short a time on a phone": 1
+   "too short a time on a phone": 1.07
   },
   "print: to do the sums": {
    "too short a time on a phone": 1.73
@@ -137,24 +135,18 @@
   },
   "tag: Next year's plan": {
    "too short a time on a computer": 1.27,
-   "too short a time on a phone": 1.1
-  },
-  "tag: Read it": {
-   "too short a time on a phone": 1.33
+   "too short a time on a phone": 1.3
   },
   "tag: There's no shop.": {
-   "too short a time on a phone": 0.33
+   "too short a time on a phone": 0.5
   },
   "tag: To the moon!": {
    "never in the picture on a phone": 0
-  },
-  "tag: from the other end.": {
-   "too short a time on a phone": 1.33
   }
  },
  "defi": {
   "date card: The next night": {
-   "too short a time on a phone": 1.2
+   "too short a time on a phone": 1.07
   },
   "job: 140": {
    "too short a time on a computer": 0.4,
@@ -217,14 +209,20 @@
   "print: love, Grandad": {
    "too short a time on a computer": 1.57
   },
+  "tag: Farmer of the week": {
+   "too short a time on a phone": 1.4
+  },
   "tag: Money for somebody's mother": {
    "too short a time on a phone": 0.93
   },
   "tag: No salad in it.": {
-   "too short a time on a phone": 1.33
+   "too short a time on a phone": 1.1
   },
   "tag: No. Don't.": {
    "too short a time on a phone": 0.53
+  },
+  "tag: Only yams.": {
+   "too short a time on a phone": 1.23
   },
   "tag: Sign here!": {
    "too short a time on a phone": 0.53
@@ -446,13 +444,13 @@
  },
  "letters": {
   "note: It's like a door": {
-   "too short a time on a phone": 1.07
+   "too short a time on a phone": 0.93
   },
   "note: You don't have": {
    "too short a time on a phone": 1.07
   },
   "note: on the bathroom.": {
-   "too short a time on a phone": 1.07
+   "too short a time on a phone": 0.93
   },
   "note: to say why.": {
    "too short a time on a phone": 1.07
@@ -467,40 +465,40 @@
    "too short a time on a computer": 2.17
   },
   "print: MY CURTAINS.": {
-   "too short a time on a computer": 2.17
+   "too short a time on a computer": 2
   },
   "print: SECRET": {
-   "too short a time on a phone": 0.8
+   "too short a time on a phone": 0.93
   },
   "print: SMILE!": {
-   "too short a time on a phone": 0.8
+   "too short a time on a phone": 0.93
   },
   "print: YOU TOO?": {
    "too short a time on a computer": 2.17
   },
   "print: YOU'RE ON FILE": {
-   "too short a time on a phone": 0.8
+   "too short a time on a phone": 0.67
   },
   "print: love, Grandad": {
    "too short a time on a computer": 2.17
   },
   "print: page 61": {
-   "too short a time on a phone": 0.8
+   "too short a time on a phone": 0.93
   },
   "print: you pay with you": {
    "too short a time on a phone": 1.7
   },
   "scene: FROM": {
-   "too short a time on a computer": 0.93
+   "too short a time on a computer": 0.8
   },
   "tag: Sealed with wax": {
-   "too short a time on a phone": 0.27
+   "too short a time on a phone": 0.13
   },
   "tag: You": {
    "never in the picture on a phone": 0
   },
   "wagon: POST": {
-   "too small on a computer": 9.91
+   "too small on a computer": 9.89
   }
  },
  "head": {
@@ -595,11 +593,11 @@
   "job: from Ines": {
    "too small on a computer": 8.57
   },
+  "note: A very cold computer": {
+   "too short a time on a phone": 1.07
+  },
   "note: Keep them on paper,": {
    "too short a time on a phone": 0.67
-  },
-  "note: QUANTUM COMPUTER": {
-   "too short a time on a phone": 0.8
   },
   "note: SECRET WORDS": {
    "too short a time on a phone": 1.33
@@ -607,14 +605,17 @@
   "note: Twelve words": {
    "too short a time on a phone": 0.8
   },
-  "note: computer that could": {
-   "too short a time on a phone": 1.2
+  "note: as we know, nobody": {
+   "too short a time on a phone": 1.33
   },
   "note: everything you have.": {
    "too short a time on a phone": 0.67
   },
   "note: never in a photo.": {
    "too short a time on a phone": 0.8
+  },
+  "note: that could open": {
+   "too short a time on a phone": 1.33
   },
   "note: that open": {
    "too short a time on a phone": 0.8
