@@ -5,7 +5,7 @@ import { type Fault, JUDGE_IDS, type JudgeId, JUDGES } from "./judges.ts";
 import { type Recorder, type Recording, recordRide } from "./recording.ts";
 import { PICTURE, type World } from "./world.ts";
 
-/** `JUDGED=write` writes down what there is now: for whoever has made it better, or has more to judge. `all` tells what was known, too, and `quick` looks at no pictures and leaves out whoever tries everything. */
+/** `JUDGED=write` writes down what there is now: for whoever has made it better, or has more to judge. `all` tells what was known, too, and `quick` looks at no pictures. */
 const HOW = process.env["JUDGED"];
 /** Everybody that each ride is played by. */
 export const PLAYINGS = {
@@ -15,6 +15,8 @@ export const PLAYINGS = {
   "tries everything with keys and less motion": { player: "tries everything", screen: "computer", isStill: true, isByKeys: true },
 } as const satisfies Record<string, Partial<Recorder>>;
 type PlayingId = keyof typeof PLAYINGS;
+/** Whoever tries everything takes the longest, and goes by chance, so ./rides-judged-by-whoever-tries-everything.late.ts has them. */
+const PLANNED = ["by mouse", "by touch", "only looks"] as const satisfies PlayingId[];
 /** Seconds that a ride may take each of them, and that they may stand at one step of a job: whoever only looks has it done for them. */
 const LONGEST: Record<PlayingId, { ride: number; stand: number }> = {
   "by mouse": { ride: 110, stand: 12 }, "by touch": { ride: 110, stand: 12 }, "only looks": { ride: 150, stand: 40 }, "tries everything with keys and less motion": { ride: 240, stand: 16 },
@@ -100,15 +102,15 @@ function worse(name: PlayingId, before: Judged | undefined, { now, faults }: Ret
   });
 }
 
-/** Rides each of these for everybody, and hands what was written down to all judges. */
-export function judgeRides(opening: Promise<World>, rides: readonly RideId[]): void {
-  test.each(rides)("the ride %s ends for everybody, and no judge finds anything new in it", async (id) => {
+/** Rides each of these for each of them, and hands what was written down to all judges. */
+export function judgeRides(opening: Promise<World>, rides: readonly RideId[], players: readonly PlayingId[] = PLANNED): void {
+  test.each(rides)(`the ride %s ends for whoever plays ${players.join(", ")}, and no judge finds anything new in it`, async (id) => {
     const world = await opening;
     const written = read()[id] ?? {};
     const wrong: Record<string, string[]> = {};
     const now: Partial<Record<PlayingId, Judged>> = {};
-    for (const [name, playing] of Object.entries(PLAYINGS) as [PlayingId, (typeof PLAYINGS)[PlayingId]][]) {
-      if (HOW === "quick" && isByChance(name)) continue;
+    for (const name of players) {
+      const playing = PLAYINGS[name];
       const recording = await recordRide(world, { ...playing, ride: id, ...(HOW === "quick" && { isLookedAt: false }) });
       const judged = judge(recording, name === "by mouse");
       now[name] = judged.now;
@@ -116,7 +118,7 @@ export function judgeRides(opening: Promise<World>, rides: readonly RideId[]): v
       if (found.length > 0) wrong[name] = found;
     }
     // Whoever has made something worse on purpose, or has mended something, writes it down: JUDGED=write.
-    if (HOW === "write") writeFileSync(FILE, `${JSON.stringify({ ...read(), [id]: now }, null, 2)}\n`);
+    if (HOW === "write") writeFileSync(FILE, `${JSON.stringify({ ...read(), [id]: { ...read()[id], ...now } }, null, 2)}\n`);
     else expect(wrong).toEqual({});
   });
 }
