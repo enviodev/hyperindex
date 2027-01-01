@@ -294,15 +294,15 @@
   "letters": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2193,
-        "no-lurch": 2193,
-        "looks-ahead": 2193,
+        "no-jolt": 2182,
+        "no-lurch": 2182,
+        "looks-ahead": 2182,
         "story-unbroken": 5,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 11,
         "calm-light": 15,
-        "always-something": 2193,
+        "always-something": 2182,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -311,16 +311,16 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2200,
-        "no-lurch": 2200,
-        "looks-ahead": 2200,
+        "no-jolt": 2189,
+        "no-lurch": 2189,
+        "looks-ahead": 2189,
         "story-unbroken": 5,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 11,
         "calm-light": 15,
         "nothing-left": 1,
-        "always-something": 2200,
+        "always-something": 2189,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
@@ -329,23 +329,23 @@
         "no-lurch": {
           "hall 2: view": {
             "times": 2,
-            "worst": 1.024
+            "worst": 1.023
           }
         }
       }
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3306,
-        "no-lurch": 3306,
-        "looks-ahead": 3306,
+        "no-jolt": 3291,
+        "no-lurch": 3291,
+        "looks-ahead": 3291,
         "story-unbroken": 5,
         "quiet": 11,
         "one-voice": 11,
         "calm-lamps": 11,
         "calm-light": 15,
         "nothing-left": 1,
-        "always-something": 3306,
+        "always-something": 3291,
         "asked-in-time": 1,
         "costs": 1
       },
@@ -353,19 +353,18 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 3598,
-        "no-lurch": 3598,
-        "looks-ahead": 3598,
+        "no-jolt": 3302,
+        "no-lurch": 3302,
+        "looks-ahead": 3302,
         "story-unbroken": 5,
         "quiet": 11,
         "one-voice": 11,
         "calm-lamps": 11,
-        "calm-light": 15,
+        "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 3598,
-        "asked-in-time": 1,
-        "payoff": 25,
-        "less-motion": 3598,
+        "always-something": 3302,
+        "payoff": 24,
+        "less-motion": 3302,
         "costs": 1
       },
       "known": {}
