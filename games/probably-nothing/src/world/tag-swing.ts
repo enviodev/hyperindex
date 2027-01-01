@@ -25,7 +25,7 @@ const LOOKS = { every: 0.2, hold: 0.8 };
 const LEAVES = { before: 0.4, asked: 12, step: 0.5 };
 
 export const restFor = (title: string): number => clamp(REST.always + REST.letter * title.length, REST.least, REST.most);
-const readsFor = (text: string): number => READS.finds + READS.word * text.split(/\s+/).length;
+export const readsFor = (text: string): number => READS.finds + READS.word * text.split(/\s+/).length;
 
 /** How far out it is, how far it leans, and how far it has turned over: past a half, the punchline is what is seen. */
 export interface Act {
@@ -51,7 +51,7 @@ const nearestTo = (tag: THREE.Matrix4, side: -1 | 1): number => Math.min(...CORN
 /** Where a tag is that hangs at `home`, in the middle of its act. It grows downwards, and turns to `eye`: both in line space, as if the line went on straight from the tag. */
 export function poseOfTag(home: THREE.Matrix4, { side, eye, act: { out, lean, over } }: { side: -1 | 1; eye: THREE.Vector3; act: Act }, into: THREE.Matrix4): THREE.Matrix4 {
   home.decompose(position, turn, scale);
-  if (out <= 0) return into.copy(home);
+  if (out <= 0 && (over <= 0 || over >= 1)) return into.copy(home);
   const size = 1 + (OUT.size - 1) * out;
   center.set(side * (OUT.clearOf + (TAG.width * OUT.size) / 2), position.y - ((OUT.size - 1) * TAG.height) / 2 - OUT.lower, position.z);
   towards.copy(eye).sub(center).normalize();
@@ -66,7 +66,7 @@ export function poseOfTag(home: THREE.Matrix4, { side, eye, act: { out, lean, ov
   if (over > 0 && over < 1) turn.multiply(little.setFromAxisAngle(corner.set(1, 0, 0), (over < 0.5 ? over : over - 1) * Math.PI));
   into.compose(position, turn, scale.setScalar(size));
   const missing = OUT.clearOf - nearestTo(into, side);
-  if (missing > 0) into.elements[12]! += side * missing;
+  if (out > 0 && missing > 0) into.elements[12]! += side * missing;
   return into;
 }
 
@@ -79,6 +79,8 @@ interface Swing {
   flips: number | null;
   /** Since it began to go home, and how far out it was then. Null: it is out. */
   goesHome: { since: number; from: number } | null;
+  /** A finger stays on it, and the view has come close: it turns over where it hangs, or it would swing out of the picture and away from under the finger. */
+  isInPlace: boolean;
   /** The lamp is on another by now. This one finishes what it has begun. */
   isHurried: boolean;
   /** Seconds that the lamp has been off it, and in which its punchline could be read. */
@@ -101,6 +103,8 @@ export interface Onlooker {
   sees(tag: THREE.Matrix4): boolean;
   /** The tag that somebody leans in to. */
   leansTo: unknown;
+  /** The one that a finger stays on. */
+  holds: ThingRecord | null;
   /** Of the wagon, in metres a second. */
   speed: number;
 }
@@ -149,7 +153,7 @@ export class TagSwings {
   }
   /** It isn't near enough yet, or there is still time. */
   private mayTurn(record: ThingRecord, onlooker: Onlooker): boolean {
-    return this.pixelsOf(record, 0, onlooker) < LETTERS.begins || this.isWorthIt(record, true, onlooker);
+    return onlooker.holds === record || this.pixelsOf(record, 0, onlooker) < LETTERS.begins || this.isWorthIt(record, true, onlooker);
   }
   /** `near` are the records that could be meant. */
   update(dt: number, near: Iterable<ThingRecord>, onlooker: Onlooker): void {
@@ -165,7 +169,13 @@ export class TagSwings {
       this.onMissed?.(record);
     }
     if (onlooker.isBusy) return this.swings.forEach((swing) => this.goHome(swing));
-    const { isOut } = this;
+    const { isOut } = this, { holds } = onlooker;
+    // Nobody who holds one wants to see another.
+    if (holds) {
+      for (const swing of this.swings) if (swing.record !== holds) swing === isOut ? this.hurry(swing) : this.goHome(swing);
+      if (hasTwoFaces(holds.data) && holds.face === 0 && !this.swings.some(({ record }) => record === holds)) this.begin(holds, true);
+      return;
+    }
     let meant: { record: ThingRecord; angle: number } | null = null, next: ThingRecord | null = null;
     for (const record of near) {
       if (!hasTwoFaces(record.data) || this.swings.some((swing) => swing.record === record)) continue;
@@ -183,8 +193,8 @@ export class TagSwings {
     } else if (next && !isOut && !onlooker.isListening) this.begin(next);
   }
 
-  private begin(record: ThingRecord): void {
-    this.swings.push({ record, home: record.tag.clone(), seconds: 0, flips: null, goesHome: null, isHurried: false, offFor: 0, readFor: 0 });
+  private begin(record: ThingRecord, isInPlace = false): void {
+    this.swings.push({ record, home: record.tag.clone(), isInPlace, seconds: 0, flips: null, goesHome: null, isHurried: false, offFor: 0, readFor: 0 });
   }
   private hurry(swing: Swing): void {
     if (swing.record.face === 1 && swing.readFor >= READS.hurried) return this.goHome(swing);
@@ -193,7 +203,7 @@ export class TagSwings {
   }
   private goHome(swing: Swing): void {
     if (swing.goesHome) return;
-    swing.goesHome = { since: 0, from: actAt(swing.seconds, null).out };
+    swing.goesHome = { since: 0, from: swing.isInPlace ? 0 : actAt(swing.seconds, null).out };
   }
   private goOn(swing: Swing, dt: number, onlooker: Onlooker): void {
     const { record, home } = swing;
@@ -209,6 +219,7 @@ export class TagSwings {
     }
     if (record.face === 0 && swing.flips === null && !swing.goesHome && this.isTimeForPunchline(swing, onlooker)) swing.flips = swing.seconds;
     const act = actAt(swing.seconds, swing.flips, onlooker.isStill);
+    if (swing.isInPlace) act.out = act.lean = 0;
     // Whoever is sent home while turning over goes on doing that.
     if (swing.goesHome) act.out = swing.goesHome.from * left;
     if (act.over >= 0.5 && record.face === 0) {
@@ -218,18 +229,20 @@ export class TagSwings {
     }
     const eye = eyeFrom(onlooker.camera, home);
     poseOfTag(home, { side: record.bay.side, eye, act }, record.tag);
-    this.tunnel.showTag(record, eye);
+    this.tunnel.showTag(record, swing.isInPlace ? null : eye);
     if (!swing.goesHome && this.isDone(swing, dt, onlooker)) this.goHome(swing);
   }
-  private isTimeForPunchline({ record, seconds }: Swing, onlooker: Onlooker): boolean {
-    const { title, under } = tagOf(record.data)!, rested = seconds - (onlooker.isStill ? 0 : ACT.out);
-    if (rested >= REST.whileSmall || (rested >= restFor(title) && this.pixelsOf(record, 0, onlooker) >= LETTERS.easy)) return true;
+  private isTimeForPunchline({ record, seconds, isInPlace }: Swing, onlooker: Onlooker): boolean {
+    const { title, under } = tagOf(record.data)!, rested = seconds - (onlooker.isStill || isInPlace ? 0 : ACT.out);
+    if (rested >= REST.whileSmall || (rested >= restFor(title) && this.pixelsOf(record, 0, onlooker, isInPlace ? 1 : OUT.size) >= LETTERS.easy)) return true;
     // It won't be in the picture for long, and its title may have been read before anybody pointed at it.
     const left = this.secondsLeft(record.tag, onlooker) - ACT.flip;
     return rested >= 0 && rested + this.titleSeenOf(record) >= REST.least && left < readsFor(under) && left >= READS.hurried;
   }
   private isDone(swing: Swing, dt: number, onlooker: Onlooker): boolean {
-    const { record } = swing, isLeantTo = onlooker.leansTo === record.tag;
+    const { record } = swing, isLeantTo = onlooker.leansTo === record.tag || onlooker.holds === record;
+    // The finger has gone, and there is nothing to bring home.
+    if (swing.isInPlace && !isLeantTo) return true;
     if (!isLeantTo && !isInPicture(record.tag, onlooker.camera, LEAVES.before)) return true;
     swing.offFor = isLeantTo || this.angleTo(record, onlooker) < ON_IT ? 0 : swing.offFor + dt;
     if (record.face === 0) return false;

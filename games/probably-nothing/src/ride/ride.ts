@@ -720,7 +720,7 @@ export class Ride implements Place {
     byLamp.read(dt);
     this.tagSwings.update(dt, byLamp.targets(), {
       camera: this.services.gfx.camera, height: input.size.height, isStill: this.services.gfx.reducedMotion, speed: this.speed, isListening: this.teller.says === "story",
-      isBusy: this.hasHandsFull || this.isStuck || this.fast || this.temptations.some(({ isNear }) => isNear), leansTo: this.hands.leaningTo?.id ?? null, lampFrom: (at) => byLamp.angleTo(at), sees: (tag) => byLamp.seesTag(tag),
+      isBusy: this.hasHandsFull || this.isStuck || this.fast || (!byLamp.heldTag && this.temptations.some(({ isNear }) => isNear)), leansTo: this.hands.leaningTo?.id ?? null, holds: byLamp.heldTag, lampFrom: (at) => byLamp.angleTo(at), sees: (tag) => byLamp.seesTag(tag),
     });
     const index = this.hallIndex;
     if (index !== this.lastHall) {

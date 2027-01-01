@@ -50,6 +50,8 @@ export class ByLamp {
   private reaches = 12;
   /** The tag that a finger stays on. */
   private heldOn: { record: ThingRecord; finger: { x: number; y: number } } | null = null;
+  /** The tag that one has come down on, until it is known what that finger does. */
+  private cameDownOn: ThingRecord | null = null;
   private readonly ray = new THREE.Raycaster();
   private readonly light = new TrailingLight();
   private readonly plainSight: PlainSight;
@@ -150,16 +152,24 @@ export class ByLamp {
   wordsHeldOn(): Frame | null {
     const { ride } = this;
     const { finger } = ride.services.input;
-    if (ride.view.touch.does !== "stays") this.heldOn = null;
+    const { does } = ride.view.touch;
+    if (does === "touches") this.cameDownOn ??= this.tagUnderFinger() ?? null;
+    if (does !== "stays") this.heldOn = null;
+    // The wagon rolls on while nobody knows yet whether the finger stays.
+    else if (this.cameDownOn) this.heldOn = { record: this.cameDownOn, finger: { x: finger.x, y: finger.y } };
     else if (!this.heldOn || Math.hypot(finger.x - this.heldOn.finger.x, finger.y - this.heldOn.finger.y) > SLIDES_OFF) {
       const record = this.tagUnderFinger();
       this.heldOn = record ? { record, finger: { x: finger.x, y: finger.y } } : null;
     }
+    if (does !== "touches") this.cameDownOn = null;
     return this.heldOn && this.frameOfTag(this.heldOn.record);
+  }
+  get heldTag(): ThingRecord | null {
+    return this.heldOn?.record ?? null;
   }
   /** Where that is, in line space. */
   get heldAt(): THREE.Vector3 | null {
-    return this.heldOn?.record.position ?? null;
+    return this.heldTag?.position ?? null;
   }
   /** A finger that has only just come down is on a tag. */
   get isOnWords(): boolean {

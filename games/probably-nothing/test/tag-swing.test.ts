@@ -118,7 +118,7 @@ test("there is room in the picture of the tags for both sides of all that can be
 // ---- Who comes out, and when ----
 
 /** Tags before a wagon that goes at 2 m/s. `lamp` says which it is on: the number of one, or none. */
-function ride({ seconds, lamp, isBusy = () => false, isClear = () => true, isStill = false, isListening = false, at = [[1, 13], [-1, 13.2]], isRead = true }: { seconds: number; lamp: (second: number) => number | null; isBusy?: (second: number) => boolean; isClear?: (second: number) => boolean; isStill?: boolean; isListening?: boolean; at?: readonly (readonly [-1 | 1, number])[]; isRead?: boolean }) {
+function ride({ seconds, lamp, isBusy = () => false, isClear = () => true, isStill = false, isListening = false, holds = () => null, at = [[1, 13], [-1, 13.2]], isRead = true }: { seconds: number; lamp: (second: number) => number | null; isBusy?: (second: number) => boolean; isClear?: (second: number) => boolean; isStill?: boolean; isListening?: boolean; holds?: (second: number) => number | null; at?: readonly (readonly [-1 | 1, number])[]; isRead?: boolean }) {
   line.off();
   const records = at.map(([side, ahead]) => ({ bay: { side, bay: 1 }, position: new THREE.Vector3(side * 2.6, 1.4, -ahead), tag: tagBefore(SHELF_FRONT, side, 1.2, -ahead, 0).tag, data: { kind: "eth", label: "", tag: { title: "Old laptop. Free!", under: "Look for coins in it first." } } as unknown as Target, face: 0, read: isRead }) as unknown as ThingRecord);
   const homes = records.map(({ tag }) => tag.clone());
@@ -130,8 +130,8 @@ function ride({ seconds, lamp, isBusy = () => false, isClear = () => true, isSti
   let most = 0, waits: boolean[] = [];
   for (; second < seconds; second += FRAME) {
     const camera = cameraAt(-2 * second, "computer");
-    const on = lamp(second);
-    const onlooker: Onlooker = { camera, height: 720, isStill, speed: 2, isListening, isBusy: isBusy(second), leansTo: null, sees: () => isClear(second), lampFrom: (place) => (on !== null && records[on]!.position.z === place.z ? 0 : on !== null && Math.abs(records[on]!.position.x - place.x) < 1.6 ? 0 : 0.6) };
+    const on = lamp(second), held = holds(second);
+    const onlooker: Onlooker = { camera, height: 720, isStill, speed: 2, isListening, isBusy: isBusy(second), leansTo: null, holds: held === null ? null : records[held]!, sees: () => isClear(second), lampFrom: (place) => (on !== null && records[on]!.position.z === place.z ? 0 : on !== null && Math.abs(records[on]!.position.x - place.x) < 1.6 ? 0 : 0.6) };
     const before = swings.out;
     swings.onMissed = (record) => missed.push({ of: records.indexOf(record), isInPicture: isInPicture(record.tag, camera) });
     swings.update(FRAME, records, onlooker);
@@ -150,6 +150,10 @@ test("the tag that the lamp is on comes out, waits, turns over once, and goes ho
 test("whoever goes on to the next tag has that at once, and the first one still gets to its punchline", () => {
   const { punchlines, out, most, faces } = ride({ seconds: 6, lamp: (second) => (second < 0.4 ? 0 : 1) });
   expect({ out: out.map(({ of }) => of), isPrompt: out[1]!.second < 0.5, punchlines: punchlines.map(({ of }) => of), most: most <= 2, faces }).toEqual({ out: [0, 1], isPrompt: true, punchlines: [0, 1], most: true, faces: [1, 1] });
+});
+test("what a finger stays on turns over where it hangs, and nothing else comes out meanwhile", () => {
+  const { punchlines, shares, out } = ride({ seconds: 2.5, lamp: () => 1, holds: () => 0, at: [[1, 9], [-1, 14]] });
+  expect({ punchlines: punchlines.map(({ of }) => of), isSoon: punchlines[0]!.second < 2.2, out: out.map(({ of }) => of), shares }).toEqual({ punchlines: [0], isSoon: true, out: [0], shares: [1] });
 });
 test("nothing comes out while the hands are full or, unless somebody points at it, while the story is told, and what is out goes home", () => {
   const full = ride({ seconds: 3, lamp: () => 0, isBusy: () => true }), told = ride({ seconds: 3, lamp: () => null, isListening: true }), pointed = ride({ seconds: 3, lamp: () => 0, isListening: true });
