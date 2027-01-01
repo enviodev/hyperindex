@@ -47,6 +47,8 @@ indexer.onEvent({ contract: "Vault", event: "Claimed" }, async ({ event, context
 type claim = {id: string, transactionHash: string, logIndex: int, requestId: bigint}
 
 let transactionHash = "0x176b3470b8da5ef3a75c8dfe02d3ecc702f851ccff8708f2b213b04d3ca250b7"
+// The recording has two claims for request 474872 at log indices 3 and 11.
+// Keying by request ID would merge them even before the reorg.
 let positions = [(3, 474872n), (7, 474871n), (11, 474872n)]
 
 let expectedClaims = blockHash =>
