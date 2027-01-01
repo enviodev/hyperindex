@@ -20,7 +20,7 @@ export type SightHost = Pick<Ride, "scene" | "z" | "fast" | "people" | "isNarrow
   readonly speaksOf: Ride["speaksOf"];
   readonly tunnel: Pick<Ride["tunnel"], "falls"> & Partial<Pick<Ride["tunnel"], "buildIn">>;
   readonly hands: Pick<Ride["hands"], "add" | "remove">;
-  readonly services: { readonly input: { readonly held: Pick<ReadonlySet<Action>, "has"> }; readonly audio: Pick<Ride["services"]["audio"], "pop" | "tock" | "squeak" | "creak" | "plate">; readonly talk: { readonly busy: boolean; readonly secondsLeft?: number }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
+  readonly services: { readonly input: { readonly held: Pick<ReadonlySet<Action>, "has"> }; readonly audio: Pick<Ride["services"]["audio"], "pop" | "tock" | "squeak" | "creak" | "plate" | "from">; readonly talk: { readonly busy: boolean; readonly secondsLeft?: number }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
 };
 export interface Spot {
   hall: number;
@@ -40,7 +40,7 @@ export interface Spot {
 const LOOKED_AT = 1.2;
 const IN_SIGHT = 40;
 const BEHIND = 26;
-const HEARD_WITHIN = 11;
+const HEARD_WITHIN = 16;
 /** Metres from the middle of a scene to where nothing of it is any more. */
 const FROM_ITS_EDGE = 4;
 /** Held upright, a picture is too narrow for a scene and the line, so the driver looks round at it, unless there is something to do. From so many metres before it to so many, and this share of the way to its middle. */
@@ -61,12 +61,12 @@ const HEAVY: ReadonlySet<string> = new Set<RideId>(["peg", "halt", "weekend", "l
 export abstract class Sight {
   readonly hall: number;
   /** It stands on y = 0 and faces +z, to whoever is coming. */
-  protected readonly group = new THREE.Group();
+  readonly group = new THREE.Group();
   protected readonly host: SightHost;
   private since: number | null = null;
   private readonly glance = new THREE.Vector3();
   /** What nobody else on this ride is called. */
-  private readonly name: string;
+  readonly name: string;
   /** What nobody else in the game is called: for what is by chance, and always the same. */
   protected readonly seed: string;
   private alive: Liveliness | null = null;
@@ -131,7 +131,7 @@ export abstract class Sight {
     return this.host.services.gfx.reducedMotion ? this.still : (this.since ?? 0);
   }
   update(dt: number): void {
-    const { host, group, ahead } = this;
+    const { host, group, ahead, point } = this;
     this.lookRound(dt);
     group.visible = ahead < IN_SIGHT && ahead > -BEHIND - this.length && !host.tunnel.falls;
     if (!group.visible) this.since = null;
@@ -144,9 +144,9 @@ export abstract class Sight {
     host.people.enter(this.name);
     if (host.camera) host.people.eyes.copy(host.camera.position);
     this.pose(this.time);
-    const { talk, gfx } = host.services;
+    const { talk, gfx, audio } = host.services;
     if (!gfx.reducedMotion) this.live(dt);
-    if (this.since !== null && ahead < HEARD_WITHIN && ahead > -this.length && !talk.busy && !gfx.reducedMotion) this.sounds(this.since - dt, this.since);
+    if (this.since !== null && ahead < HEARD_WITHIN && ahead > -this.length && !talk.busy && !gfx.reducedMotion) audio.from(point, () => this.sounds(this.since! - dt, this.since!));
   }
   private live(dt: number): void {
     const { host, point, time } = this;

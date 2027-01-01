@@ -57,7 +57,7 @@ export abstract class CoinMaker extends Sight {
     words.mesh.geometry = new THREE.CircleGeometry(0.15, 32) as unknown as THREE.PlaneGeometry;
     words.mesh.position.z = FLAT + 0.012;
     this.yours.add(yours, words.mesh);
-    this.grip = { id: `coin-maker-${spot.hall}`, verb: "press", on: this.group, object: press.body, radius: 0.45, enabled: false, onPress: () => this.makeYours() };
+    this.grip = { id: `coin-maker-${spot.hall}`, verb: "press", clicks: "quiet", on: this.group, object: press.body, radius: 0.45, enabled: false, onPress: () => this.makeYours() };
     host.hands.add(this.grip);
     this.show(this.machine, ...this.coins, this.yours);
   }
@@ -65,7 +65,8 @@ export abstract class CoinMaker extends Sight {
     if (this.clock - this.pressedAt < YOURS.over) return;
     this.isOnTheFloor = this.pressedAt > -Infinity;
     this.pressedAt = this.clock;
-    this.host.services.audio.pop(0.8);
+    const { audio } = this.host.services;
+    audio.from(this.point, () => audio.pop(0.8));
   }
   /** Runs for whoever wants no motion as well: what they press answers. */
   private clock = 0;

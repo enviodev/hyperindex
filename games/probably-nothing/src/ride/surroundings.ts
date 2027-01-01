@@ -35,7 +35,7 @@ export function roomOf(ride: Ride, key: string): Room {
   const { chapterLook, speaksOf } = ride;
   const isQuiet = QUIET_RIDES.includes(chapterLook);
   const { rocks, free } = roomToTumble(ride.goesAlong ? `envelope ${chapterLook}` : chapterLook, key);
-  const isTold = speaksOf !== null && ride.sights.some((sight) => key.startsWith(`${sight["name"]} `) && sight.pointIn(sight.hall) === speaksOf);
+  const isTold = speaksOf !== null && ride.sights.some((sight) => key.startsWith(`${sight.name} `) && sight.pointIn(sight.hall) === speaksOf);
   return { rocks: isQuiet ? rocks.map((most) => Math.min(most, QUIETLY)) : rocks, free: isQuiet || isTold ? [] : free };
 }
 /** What a thrown toy can hit. */
@@ -47,7 +47,7 @@ export const surroundingsOf = (ride: Ride): Surroundings => ({
     const shelves = tunnel.halls.slice(Math.max(0, hall - 1), hall + 2).flatMap((one) => tunnel.solidsIn(one, onKnock));
     return [...shelves, ...ride.extras.flatMap((extra) => extra.solidsNear?.(z) ?? [])];
   },
-  scenes: () => ride.sights.map((sight) => sight["group"]),
+  scenes: () => ride.sights.map((sight) => sight.group),
   ducks: () => ducksNear(ride),
   onDuck: (id, at, velocity) => ride.ducks.touch(id, { at, velocity, room: roomOf(ride, ride.people.drawn[id]!.key) }),
   aboard: () => ride.cart.wagon.gm9.hitAt.map((place) => ({

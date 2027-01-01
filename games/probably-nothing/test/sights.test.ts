@@ -33,7 +33,7 @@ afterEach(() => vi.unstubAllGlobals());
 async function along(look: RideId, { reducedMotion = false } = {}) {
   const grips: Grip[] = [];
   const heard: string[] = [];
-  const audio = new Proxy({}, { get: (_, name) => () => heard.push(String(name)) });
+  const audio = new Proxy({}, { get: (_, name) => (name === "from" ? (_at: unknown, play: () => void) => play() : () => heard.push(String(name))) });
   const people = await loadPeople(look, "low");
   const ride = { people, scene: new THREE.Scene(), z: 0, fast: false, isNarrow: false, hasHandsFull: false, glanceAt: null as THREE.Vector3 | null, speaksOf: null as THREE.Vector3 | null, tunnel: { falls: null }, hands: { add: (grip: Grip) => grips.push(grip), remove: (grip: Grip) => grips.splice(grips.indexOf(grip), 1) }, services: { input: { held: new Set() }, audio, talk: { busy: false }, gfx: { quality: "low", reducedMotion } } };
   const sights = await loadSights(look, ride as unknown as SightHost);
