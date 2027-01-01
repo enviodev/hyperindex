@@ -206,8 +206,6 @@ const SHADED = { sun: 0.88, sky: 0.45 };
  * walls, and the sun or the moon that shines in through them, onto the floor, the shelves and the dust.
  */
 export class Daylight {
-  /** Nobody asks for it any more. It goes with the line in src/ride/ride.ts that still sets it. */
-  along = 0;
   /** Lights nothing by itself: a patch has the shape of its hole, and this only knows what stands in the way. */
   readonly sun = new THREE.DirectionalLight("#fff", 0);
   /** Where the sun stands, in degrees to the right of straight ahead, for a window that its hour has it miss. */

@@ -14,7 +14,7 @@ import type { Ride } from "./ride.ts";
 import { Head, type Looking } from "./steering.ts";
 
 /** Degrees from top to bottom of what is seen. Upright screens would lose the walls. `atWork` is while the wagon stands for a job. */
-const VIEW = { wide: 62, atWork: 56, upright: 78, console: 40, leaningIn: { most: 34, least: 14, room: 1.35 }, leaningOut: 44 };
+const VIEW = { wide: 62, atWork: 56, upright: 78, console: 40, leaningIn: { most: 56, least: 14, room: 1.35 }, leaningOut: 44 };
 /** The head turns less while there is work to do, so that whoever reaches for one end of the tray still sees the other. */
 const AT_WORK = { turn: 0.45, turnNarrow: 0.12 };
 /** Metres to the furthest scene that is kept sharp whatever the pointer is on. */

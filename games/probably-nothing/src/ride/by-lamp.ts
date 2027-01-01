@@ -29,7 +29,7 @@ const LOOKS_OUT_WITHIN = 14;
 const BESIDE_FINGER = 0.1;
 /** Halves of the picture that a finger goes before it is on something else. */
 const SLIDES_OFF = 0.14;
-/** The middle of a note beside the line, and what can be read on a tag. */
+/** The middle of a note beside the line, and how near to the middle of a tag a pointer is on it. */
 const NOTE = { x: 1.8, y: 1.7, radius: 0.65 };
 const TAG_RADIUS = 0.16;
 /** On a short line the first hall may be an empty box, with nothing in it to learn on. */
@@ -53,6 +53,8 @@ export class ByLamp {
   private readonly ray = new THREE.Raycaster();
   private readonly light = new TrailingLight();
   private readonly plainSight: PlainSight;
+  /** For both ends of a tag. */
+  private readonly endsInSight: readonly PlainSight[];
   /** Somebody aboard has never held it. */
   private readonly teaches: boolean;
   private isLesson = false;
@@ -61,9 +63,11 @@ export class ByLamp {
     this.ride = ride;
     this.teaches = teaches;
     this.plainSight = new PlainSight(ride.scene, [ride.cart.group]);
+    this.endsInSight = [-1, 1].map(() => new PlainSight(ride.scene, [ride.cart.group]));
   }
   update(dt: number): void {
     this.plainSight.update(dt);
+    for (const sight of this.endsInSight) sight.update(dt);
   }
 
   // ---- Where it points ----
@@ -111,6 +115,15 @@ export class ByLamp {
     // Where one thing ends and the next is further away, the light goes over in a moment and doesn't jump.
     this.reaches = 1 / approach(1 / this.reaches, 1 / along, LAMP_TURNS, dt);
     line.toLine(ray.at(this.reaches, at), z - this.reaches, this.point);
+  }
+  /** Radians between where it points and a place in line space. */
+  angleTo(at: THREE.Vector3): number {
+    const { origin, direction } = this.ray.ray;
+    return line.toWorld(at, new THREE.Vector3()).sub(origin).angleTo(direction);
+  }
+  /** Whether nothing stands between the eyes and a tag. All of it is in line space. It is a lot of work, so nobody asks for more than a few in a second. */
+  seesTag(tag: THREE.Matrix4): boolean {
+    return this.endsInSight.every((sight, end) => sight.sees(this.ride.camera.position, new THREE.Vector3((end - 0.5) * TAG.width * 0.8, 0, 0).applyMatrix4(tag), 0));
   }
   /** Whether somebody looks straight at a thing in line space: not past it, not at what stands before it, and not in a hurry. */
   looksAt(at: THREE.Vector3, radius: number): boolean {
@@ -183,9 +196,22 @@ export class ByLamp {
     for (let hall = hallIndex; hall <= hallIndex + 1; hall++) {
       if (tunnel.halls[hall]) for (const { side, bay } of tunnel.notesIn(hall)) yield { id: `note ${hall} ${side} ${bay}`, at: new THREE.Vector3(side * NOTE.x, NOTE.y, -hall * HALL_LENGTH - bayZ(bay)), radius: NOTE.radius };
     }
-    for (const { tag } of this.targets()) yield { id: tag, at: new THREE.Vector3().setFromMatrixPosition(tag), radius: TAG_RADIUS };
+    for (const { tag } of this.targets()) yield this.readableOf(tag);
     const { gap } = this.aimedAt;
     if (gap && gap.side !== 0 && z - gap.z < LOOKS_OUT_WITHIN) yield { id: gapId(gap), at: new THREE.Vector3(gap.x, gap.y, gap.z), radius: Math.hypot(gap.width, gap.height) / 2, isOutside: true };
+  }
+  /** It swings out under the eyes of whoever leans in to it, and they go with it and want to see all of it. */
+  private readableOf(tag: THREE.Matrix4): Readable {
+    const { hands } = this.ride;
+    return {
+      id: tag,
+      get at() {
+        return new THREE.Vector3().setFromMatrixPosition(tag);
+      },
+      get radius() {
+        return (hands.leaningTo?.id === tag ? TAG.width / 2 : TAG_RADIUS) * tag.getMaxScaleOnAxis();
+      },
+    };
   }
   /** The ride is told of whatever the lamp has been on for long enough. */
   read(dt: number): void {
@@ -230,8 +256,7 @@ export class ByLamp {
   }
   /** There is only the torch to work by here. */
   get staysDark(): boolean {
-    const { chapterLook, hallIndex } = this.ride;
-    return chapterLook === "locks" || (chapterLook === "letters" && hallIndex === 40);
+    return this.ride.chapterLook === "locks";
   }
   /** Somebody has left a light on where there is work to do. */
   lightTheJob(dt: number): void {

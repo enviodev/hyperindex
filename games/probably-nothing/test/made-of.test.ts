@@ -53,9 +53,6 @@ afterEach(() => vi.unstubAllGlobals());
 
 // ---- Who says what it is made of ----
 
-/** Files whose grips don't say yet what they are made of. Each goes from here with the line that says so. */
-const NOT_YET = ["src/play/shelf.ts"];
-
 /** Every object in the code with this verb, as it is written. A type has no id. */
 function gripsIn(code: string, verb: Grip["verb"]): string[] {
   return [...code.matchAll(new RegExp(`verb: "${verb}"`, "g"))].flatMap(({ index }) => {
@@ -69,7 +66,7 @@ function gripsIn(code: string, verb: Grip["verb"]): string[] {
 }
 test("everything that can be carried says what it is made of", () => {
   const grips = globSync("src/**/*.ts").flatMap((file) => gripsIn(readFileSync(file, "utf8"), "carry").map((grip) => ({ file, grip })));
-  const silent = grips.filter(({ file, grip }) => !/\bmadeOf\b/.test(grip) && !NOT_YET.includes(file)).map(({ file, grip }) => `${file}: ${/id: ([^,]+),/.exec(grip)?.[1]}`);
+  const silent = grips.filter(({ grip }) => !/\bmadeOf\b/.test(grip)).map(({ file, grip }) => `${file}: ${/id: ([^,]+),/.exec(grip)?.[1]}`);
   expect({ silent, areThereAny: grips.length >= 14 }).toEqual({ silent: [], areThereAny: true });
 });
 

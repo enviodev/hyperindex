@@ -145,7 +145,7 @@ interface Family {
   /** Of `nameOf` in ../shared/misplaced.ts. */
   fits: RegExp;
   kind: Kind;
-  /** Whoever presses it stands before it for as long as they like. A tag is also made to be read only then: its second line is as small as a coin. */
+  /** Whoever presses it stands before it for as long as they like. Some of it is so small that it is made to be read only then. */
   leansIn?: "to read it at all" | "to read it at leisure";
   /** Who can change it. */
   file: string;
@@ -340,8 +340,8 @@ export class Reader {
     const isAboard = isIn(mesh, ride.cart.wagon.group);
     const hall = isAboard ? -1 : Math.floor(-at.z / HALL_LENGTH), side = isAboard ? "wagon" : at.x < 0 ? "left" : "right";
     const family = familyOf(name), kind = family && kindOf(family, words.text);
-    // Many share a sheet, so each of those is known by where it is.
-    const key = `${kind} ${isOneOfMany ? `${name} ${side} ${at.z.toFixed(1)}` : mesh.uuid} ${beside.join("|")}`;
+    // Many share a sheet, so each of those is known by where it is. A tag swings out while it is read.
+    const key = `${kind} ${isOneOfMany ? `${name} ${side} ${family === "tag" ? hall : at.z.toFixed(1)}` : mesh.uuid} ${beside.join("|")}`;
     const sign = this.found.get(key) ?? { ride: this.ride, screen: this.screen, hall, side, name, family, kind, lines: new Map<string, TextLine & { lastRead: number }>() };
     this.found.set(key, sign);
     const one = sign.lines.get(words.text) ?? { text: words.text, pixels: 0, seconds: 0, contrast: contrast(words.color, words.ground), colors: `${words.color} on ${words.ground}`, isOnPaper: words.room >= SPARE && !isCutOff, lastRead: -1 };

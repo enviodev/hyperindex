@@ -22,10 +22,10 @@ export class PlainSight {
   update(dt: number): void {
     this.last.age += dt;
   }
-  /** One look at its middle and one at its top: one of them has to arrive. */
+  /** One look at its middle and one at its top: one of them has to arrive. A point has only the one. */
   sees(eye: THREE.Vector3, at: THREE.Vector3, radius: number): boolean {
     if (this.last.age < EVERY && this.last.at.equals(at)) return this.last.isSeen;
-    const isSeen = [0, radius * 0.8].some((up) => this.arrives(eye, at.clone().setY(at.y + up)));
+    const isSeen = (radius > 0 ? [0, radius * 0.8] : [0]).some((up) => this.arrives(eye, at.clone().setY(at.y + up)));
     this.last = { at: at.clone(), isSeen, age: 0 };
     return isSeen;
   }

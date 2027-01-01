@@ -34,7 +34,7 @@ const QUIETLY = 0.15;
 export function roomOf(ride: Ride, key: string): Room {
   const { chapterLook, speaksOf } = ride;
   const isQuiet = QUIET_RIDES.includes(chapterLook);
-  const { rocks, free } = roomToTumble(ride["goesAlong"] ? `envelope ${chapterLook}` : chapterLook, key);
+  const { rocks, free } = roomToTumble(ride.goesAlong ? `envelope ${chapterLook}` : chapterLook, key);
   const isTold = speaksOf !== null && ride.sights.some((sight) => key.startsWith(`${sight["name"]} `) && sight.pointIn(sight.hall) === speaksOf);
   return { rocks: isQuiet ? rocks.map((most) => Math.min(most, QUIETLY)) : rocks, free: isQuiet || isTold ? [] : free };
 }

@@ -23,7 +23,7 @@ const RESTING = 0.35;
 const FILLS = 0.72;
 const EDGE = 0.93;
 const NEAREST = 4.5;
-/** The second line on a tag is small, so words under a finger may come closer than other things. */
+/** A tag from the recording and an envelope have a second line, which is small, so words under a finger may come closer than other things. */
 export const WORDS = 9;
 const LEAST = 1.15;
 /** So long or so high that nobody wants all of it at once: only its shorter side has to fit. */
