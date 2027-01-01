@@ -1,14 +1,21 @@
 import * as THREE from "three";
-import { smoothstep } from "../../engine/math.ts";
-import type { Person } from "../rooms/people.ts";
+import { clamp, lerp, smoothstep } from "../../engine/math.ts";
+import type { Arm, Person } from "../rooms/people.ts";
 import { board, put, turned, Workbench } from "../../world/workshop.ts";
-import { type At, DUCKS, lay, scene } from "./scene.ts";
+import { type Lap, passes } from "./laps.ts";
+import { DUCKS, flies, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
-import { comesRound } from "./sight.ts";
+import { along, steps } from "./sight.ts";
 
 const EVERY = 6;
 const MOVES = { takes: 0.5, puts: 1.7, turns: 2.3, waters: 2.9, done: 5.2 };
-const between = (from: At, to: At, share: number, hop: number): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
+/** Now and then the plant is watered with the paper, until somebody notices. Then everything after that is later. */
+const WRONG = { turns: 1.4, notices: 2.05, puts: 2.75, back: 3.4, waters: 3.75 };
+const putsAt = ({ isFumble }: Pick<Lap, "isFumble">): number => (isFumble ? WRONG.puts : MOVES.puts);
+/** Seconds from and to: the can is taken from beside the plant and put down there, and the next paper is pushed forward from behind. */
+const [CAN, CAN_AWAY, PAPER] = [[2.05, 2.5], [4.7, 5.15], [4.6, 5.2]] as const;
+/** On top of the others, in the cupboard. */
+const SHELF = { y: 1.44, z: 0.08, behind: -0.55 };
 /** Papers out of the good old cupboard go into a box of cardboard like everybody's. Whoever sorts them has moved in, with a plant. */
 export const seriousPapers = scene({
   still: 1.1,
@@ -38,22 +45,40 @@ export const seriousPapers = scene({
     lay(cupboard, [side * 0.5, 0, -0.62], { turn: -side * 0.2 });
     lay(box, [-side * 0.26, 0, 1.02], { turn: side * 0.15 }, 0.85);
     lay(leaves, [-side * 0.46, 0, -0.42], {}, 1.35);
-    const part = time % EVERY;
-    const { takes, puts, turns, waters, done } = MOVES;
-    const over = smoothstep(takes, puts, part), toPlant = smoothstep(puts + 0.1, turns, part), pours = smoothstep(waters - 0.4, waters, part) * (1 - smoothstep(done - 0.5, done - 0.1, part)), back = smoothstep(done, EVERY, part);
+    const { part, isFumble } = stage.lap(time, EVERY);
+    const { takes, done } = MOVES;
+    const puts = putsAt({ isFumble });
+    const [turned, waters] = isFumble ? [WRONG.back, WRONG.waters] : [MOVES.turns, MOVES.waters];
+    const later = turned - MOVES.turns;
+    const over = smoothstep(takes, MOVES.puts, part), back = smoothstep(done, EVERY, part);
+    const wrong = isFumble ? smoothstep(MOVES.takes, WRONG.turns, part) * (1 - smoothstep(WRONG.notices, WRONG.puts - 0.1, part)) : 0;
+    const toPlant = wrong + smoothstep(puts + 0.1, turned, part);
+    const pours = smoothstep(waters - 0.4, waters, part) * (1 - smoothstep(done - 0.75, done - 0.35, part));
     const busy = over * (1 - toPlant);
     // From the cupboard over the box to the plant, and back again.
     const turn = side * (1.9 - over * 2.35 - toPlant * 1.55 + back * 2.0);
-    const clerk: Person = { x: side * 0.08, z: 0.12, size: 1.35, turn: turn * (1 - back) + side * 1.9 * back, tilt: 0.06 * busy, nods: 0.18, color: DUCKS.coldStorage, arms: [{ fore: 1.25, out: -0.2 }, { fore: 1.25, out: -0.2 }] };
+    const holds = (hand: -1 | 1): Arm => ({ fore: 1.25, out: -0.2, to: [hand * 0.15, 0.46, 0.31], reaches: smoothstep(0.3, takes, part) * (1 - smoothstep(puts - 0.2, puts, part)) });
+    const clerk: Person = { x: side * 0.08, y: steps(back), z: 0.12, size: 1.35, turn: turn * (1 - back) + side * 1.9 * back, tilt: 0.06 * busy, nods: 0.18, color: DUCKS.coldStorage, arms: [holds(-1), holds(1)] };
     stage.person(clerk);
-    const hold = new THREE.Object3D();
-    stage.pin(hold, clerk, [0, 0.47, 0.33]);
-    const drops = smoothstep(puts - 0.25, puts + 0.1, part);
-    lay(paper, between(hold.position.toArray() as [number, number, number], [-side * 0.26, 0.33, 1.02], drops, 0.05), { turn: clerk.turn! }, part < puts + 0.2 ? smoothstep(0, 0.3, part) : 0);
-    lay(water, hold.position.toArray(), { turn: clerk.turn! + (side > 0 ? -Math.PI / 2 : -Math.PI / 2), lean: -0.45 * pours }, smoothstep(turns - 0.3, turns, part) * (1 - back));
+    const [forPaper, forCan] = [new THREE.Object3D(), new THREE.Object3D()];
+    stage.pin(forPaper, clerk, [0, 0.47, 0.36]);
+    stage.pin(forCan, clerk, [0, 0.47, 0.33]);
+    // Out of the cupboard, into a wing, and in between the others in the box.
+    const drops = smoothstep(puts - 0.25, puts + 0.1, part), sinks = clamp((part - puts - 0.1) / 0.12, 0, 1);
+    const isNext = part > PAPER[0];
+    lay(paper, [0, SHELF.y, lerp(SHELF.behind, SHELF.z, isNext ? along(part, PAPER) : 1)]);
+    paper.position.applyAxisAngle(cupboard.up, cupboard.rotation.y).add(cupboard.position);
+    paper.rotation.y = cupboard.rotation.y;
+    if (!isNext) {
+      flies(paper, smoothstep(0.02, takes, part), forPaper.position.toArray(), { turn: clerk.turn!, tilt: wrong * 0.6 }, 0.16);
+      flies(paper, drops, [-side * 0.26, 0.33 - sinks * 0.08, 1.02], { turn: side * 0.15 }, 0.05);
+    }
+    paper.visible = isNext || sinks < 1;
+    lay(water, [-side * 0.24, 0.085, -0.66], { turn: Math.PI / 2 });
+    flies(water, smoothstep(0, 1, along(part - later, CAN)) - smoothstep(0, 1, along(part, CAN_AWAY)), forCan.position.toArray(), { turn: clerk.turn! - Math.PI / 2, lean: -0.45 * pours }, 0.08);
     leaves.scale.y = 1.35 * (1 + pours * 0.07);
   },
-  sounds: (audio, before, time) => {
-    if (comesRound(before, time, MOVES.puts, EVERY)) audio.tock(0, 0.4);
+  sounds: (audio, before, time, seed) => {
+    if (passes(before, time, putsAt, { every: EVERY, seed })) audio.tock(0, 0.4);
   },
 });

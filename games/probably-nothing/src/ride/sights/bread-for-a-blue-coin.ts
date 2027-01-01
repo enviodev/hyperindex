@@ -30,7 +30,7 @@ export const breadForABlueCoin = scene({
     lay(loaves, [side * 0.46, SHELF, -0.3]);
     lay(blue, [-side * 0.36, SHELF + 0.17, -0.22], { tilt: -0.12, turn: -side * 0.1 });
     // Both heads follow the same thing, which goes past out here, behind whoever rides by.
-    const part = time % CAR;
+    const { part } = stage.lap(time, CAR);
     const goes = smoothstep(0.4, 2.6, part) - smoothstep(3.4, 4.8, part);
     const looks = -side * (0.75 - goes * 0.6);
     const baker: Person = { x: -side * 0.04, y: 0.66, z: -0.5, size: 1.0, turn: -side * 0.1, looks, nods: -0.08, color: DUCKS.bear, arms: [{ fore: 0.95, out: 0.1 }, { fore: 0.95, out: 0.1 }] };

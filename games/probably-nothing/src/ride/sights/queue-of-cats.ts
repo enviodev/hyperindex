@@ -3,9 +3,10 @@ import { smoothstep } from "../../engine/math.ts";
 import { board, cutOut, PAINT, put, roundedShape, turned, Workbench } from "../../world/workshop.ts";
 import { counter, HATCH } from "./counter.ts";
 import type { Person } from "../rooms/people.ts";
+import { type Lap, passes } from "./laps.ts";
 import { DUCKS, lay, scene } from "./scene.ts";
 import { cutTorus, sittingCat } from "./shapes.ts";
-import { comesRound, sway } from "./sight.ts";
+import { sway } from "./sight.ts";
 
 const CAT = 1.45;
 const POST = { wall: "#8fd0bd", trim: "#e2604e", sign: "SEND MONEY" } as const;
@@ -18,6 +19,14 @@ const watch = (): Promise<THREE.Group> => new Workbench("watch").add("gloss", pu
 /** A coat of a colour that no cat has. */
 const SERIOUS = { size: 1.42, color: DUCKS.coldStorage };
 
+/** The one behind looks up at whoever it waits for. Now and then it looks at the wrong one first, and both of them wait. */
+const LOOKS_UP = { every: 3, from: 0.4, to: 1.9, wrong: [0.35, 1.05] } as const;
+function looksUp({ part, isFumble }: Lap): number {
+  const { from, to, wrong } = LOOKS_UP;
+  const usually = 0.6 * smoothstep(from, from + 0.4, part) * (1 - smoothstep(to, to + 0.4, part));
+  const at = isFumble ? smoothstep(wrong[0], wrong[0] + 0.25, part) * (1 - smoothstep(wrong[1], wrong[1] + 0.2, part)) : 0;
+  return usually * (1 - at) - 0.9 * at;
+}
 const LOOKS_AT = { every: 3.6, up: 0.5, down: 2.4 };
 /** Whoever sells stamps serves a cat. Then comes a cat, then somebody who has to send some money, and then a cat. */
 export const queueOfCats = scene({
@@ -37,16 +46,16 @@ export const queueOfCats = scene({
     };
     // One sits in the hatch, and is being served.
     cat(first, firstHead, 0.01, HATCH.hole.bottom + 0.01, -0.85, -0.3, 0.35 * Math.sin(time * 0.8));
-    cat(last, lastHead, 0.42, 0, 0.62, -0.5, 0.6 * smoothstep(0.4, 0.8, time % 3) * (1 - smoothstep(1.9, 2.3, time % 3)));
-    const part = time % LOOKS_AT.every;
+    cat(last, lastHead, 0.42, 0, 0.62, -0.5, looksUp(stage.lap(time, LOOKS_UP.every)));
+    const { part } = stage.lap(time, LOOKS_AT.every);
     const up = smoothstep(0, LOOKS_AT.up, part) * (1 - smoothstep(LOOKS_AT.down, LOOKS_AT.down + 0.5, part));
     const sender: Person = { ...SERIOUS, x: -0.38, z: 0.1, turn: 0.3, looks: -0.3 * up, nods: up * 0.42, arms: [{ out: 0.35 - 0.7 * up, fore: 1.5 * up }, { out: 0.12, fore: 0 }] };
     stage.person(sender);
     stage.hold(bag, sender, 1, {}, [0.03, 0, 0]);
     stage.hold(clock, sender, 0, { tilt: -0.7 }, [-0.05 + up * 0.05, 0, 0.035 + up * 0.045]);
   },
-  sounds(audio, before, time) {
-    if (comesRound(before, time, 0.6, LOOKS_AT.every)) audio.tock(2);
+  sounds(audio, before, time, seed) {
+    if (passes(before, time, 0.6, { every: LOOKS_AT.every, seed })) audio.tock(2);
   },
 });
 

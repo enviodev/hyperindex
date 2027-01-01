@@ -31,7 +31,7 @@ function layRobbery(drawing: THREE.Object3D, size = 1): void {
 }
 const written = new WeakMap<THREE.Object3D, Written>();
 async function withLine(words: string) {
-  const [pencil, line] = await Promise.all([bigPencil(), Written.load(words, 0.62, 1, 2.6, 165)]);
+  const [pencil, line] = await Promise.all([bigPencil(), Written.load(words, 0.62, 1, 2.6, 184)]);
   written.set(line.mesh, line);
   return { pencil, line: line.mesh };
 }
@@ -41,10 +41,10 @@ const POINTS = { every: 6, first: [1.4, 2.6], then: [3, 4.2], goesOver: 0.4 } as
 export const oneNotebook = scene({
   still: 0,
   make: async () => ({ ...(await notebook(PAINT.blue)), pencil: await bigPencil() }),
-  pose(_stage, { drawing, pencil }, time) {
+  pose(stage, { drawing, pencil }, time) {
     layRobbery(drawing);
     const { every, first, then, goesOver } = POINTS;
-    const part = time % every;
+    const { part } = stage.lap(time, every);
     const isUp = smoothstep(first[0] - HOP.seconds, first[0], part) * (1 - smoothstep(then[1], then[1] + HOP.seconds, part));
     const taps = part > first[0] && part < then[1] ? Math.abs(Math.sin(part * 7)) * 0.03 : 0;
     const at = hopsTo(onPage(-0.4, 0.62, 0.045), onPage(DRAWN.x - 0.06, 1.8, 0.045), smoothstep(first[1], first[1] + goesOver, part));
@@ -60,15 +60,18 @@ export const rubbedOut = scene({
   still: GOES_ON.to + 1,
   make: async () => {
     const rubber = new Workbench("rubber for a robbery").add("gloss", put(board(0.3, 0.18, 0.16, 0.05), 0.08, 0.06, 0.08), "#f58fa8").add("paper", put(board(0.22, 0.2, 0.18, 0.02), 0.16, 0.08, 0.08), "#4f9fd0");
-    return { ...(await notebook(PAINT.blue)), ...(await withLine("3. Give it back.")), rubber: await rubber.glue() };
+    // Where the robbery was there is room for larger letters, which a phone needs.
+    const lines = await Promise.all([Written.load("3. Give it", 0.63, 1, 2, 270, 0.27), Written.load("back.", 0.35, 1, 3.3, 270, 0.27)]);
+    for (const line of lines) written.set(line.mesh, line);
+    return { ...(await notebook(PAINT.blue)), pencil: await bigPencil(), line: lines[0].mesh, end: lines[1].mesh, rubber: await rubber.glue() };
   },
-  pose(_stage, { drawing, rubber, pencil, line }, time) {
+  pose(_stage, { drawing, rubber, pencil, line, end }, time) {
     const rubs = clamp((time - RUBS.from) / (RUBS.to - RUBS.from), 0, 1);
     layRobbery(drawing, 1 - smoothstep(0.35, 1, rubs));
     const isUp = smoothstep(RUBS.from - HOP.seconds, RUBS.from, time) * (1 - smoothstep(RUBS.to, RUBS.to + HOP.seconds, time));
     const at = hopsTo(RUBBER_LIES, onPage(DRAWN.x + Math.sin((time - RUBS.from) * 13) * 0.2, DRAWN.line + Math.sin((time - RUBS.from) * 5) * 0.4, 0.06), isUp);
     lay(rubber, at.toArray(), { lean: 0.35 * isUp, turn: -0.1 * isUp, tilt: -0.16 * isUp });
-    write(pencil, written.get(line)!, time, GOES_ON);
+    write(pencil, [written.get(line)!, written.get(end)!], time, GOES_ON);
   },
   sounds(audio, before, time) {
     const strokes = (at: number) => Math.floor(clamp(at - RUBS.from, 0, RUBS.to - RUBS.from) / 0.36);
@@ -83,8 +86,8 @@ export const leftAsItWas = scene({
   pose(stage, { drawing, pencil, line }, time) {
     layRobbery(drawing);
     write(pencil, written.get(line)!, time, GOES_ON);
-    stage.person({ x: -0.58, z: 0.62, size: 0.96, turn: 0.1, looks: looksFromSideToSide(time), nods: -0.1, arms: [{ out: 0.15 }, { out: 0.15 }], color: DUCKS.bear });
+    stage.person({ x: -0.58, z: 0.62, size: 0.96, turn: 0.1, looks: looksFromSideToSide(stage.lap(time, 6).part), nods: -0.1, arms: [{ out: 0.15 }, { out: 0.15 }], color: DUCKS.bear });
   },
 });
 /** Three seconds at each. */
-const looksFromSideToSide = (time: number) => 0.85 * (smoothstep(0, 0.6, time % 6) - smoothstep(3, 3.6, time % 6)) * 2 - 0.85;
+const looksFromSideToSide = (part: number) => 0.85 * (smoothstep(0, 0.6, part) - smoothstep(3, 3.6, part)) * 2 - 0.85;

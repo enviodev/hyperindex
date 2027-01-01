@@ -2,6 +2,7 @@ import type { Solid } from "../play/physics.ts";
 import { load as caught } from "./extras/caught.ts";
 import { load as dustPictures } from "./extras/dust-pictures.ts";
 import { load as nextRideFiles } from "./extras/next-ride-files.ts";
+import { load as papersInTheDraught } from "./extras/papers-in-the-draught.ts";
 import { load as pastTheSun } from "./extras/past-the-sun.ts";
 import { load as pictureRun } from "./extras/picture-run.ts";
 import { load as plant } from "./extras/plant.ts";
@@ -52,6 +53,7 @@ export const EXTRAS = {
   "sold-stamp": soldStamp,
   "wood-sounds": woodSounds,
   "next-ride-files": nextRideFiles,
+  "papers-in-the-draught": papersInTheDraught,
 } as const satisfies Record<string, LoadExtra>;
 
 /** All that there are on this ride. */

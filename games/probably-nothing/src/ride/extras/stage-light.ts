@@ -11,7 +11,7 @@ export const STAGE_LEVELS: Partial<Record<RideId, Partial<Record<`${number} ${"l
   genesis: { "1 right": 2.5 },
   dao: { "2 right": 3.5, "7 right": 6 },
   kitties: { "2 right": 6, "7 right": 6 },
-  defi: { "6 left": 6, "6 right": 5, "8 left": 6, "8 right": 6 },
+  defi: { "6 left": 6, "6 right": 4.5, "8 left": 6, "8 right": 6 },
   jpegs: { "1 right": 3.5, "2 right": 4.5, "7 right": 4.5, "8 right": 4.5 },
   peg: { "1 right": 3.5, "3 right": 4.5, "7 right": 6 },
   merge: { "2 right": 3, "7 left": 5, "8 left": 4.5 },

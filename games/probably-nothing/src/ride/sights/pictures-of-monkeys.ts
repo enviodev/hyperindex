@@ -1,10 +1,10 @@
 import type * as THREE from "three";
-import { smoothstep } from "../../engine/math.ts";
+import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, cutOut, put, roundedShape, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
+import { passes } from "./laps.ts";
 import { DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { comesRound } from "./sight.ts";
 
 const PICTURE = { wide: 0.68, high: 0.74 };
 /** Whoever is in it looks out of a frame, their middle at the origin. */
@@ -32,6 +32,8 @@ const portrait = (color: THREE.Color) => framed("a portrait", "#a86f45", "#cfe8f
 
 const HANGS = { every: 5.2, up: 0.4, on: 1.3, waves: 1.9, off: 4.5 };
 const WALL = { y: 1.52, z: -0.42 };
+/** Now and then it hangs on its head, and is turned round on its nail. */
+const TURNED = { from: 0.5, over: 1.1, sees: 1.35, right: 1.85 };
 /** Somebody hangs a monkey over their own face. The neighbour has one already, and waves as if nothing had happened. */
 export const monkeysOnTheWall = scene({
   still: 2.6,
@@ -43,21 +45,26 @@ export const monkeysOnTheWall = scene({
     return { back, portrayed, monkeyed, neighbours };
   },
   pose(stage, { back, portrayed, monkeyed, neighbours }, time) {
-    const part = time % HANGS.every;
+    const { part, isFumble } = stage.lap(time, HANGS.every);
     const up = smoothstep(HANGS.up, HANGS.on, part) * (1 - smoothstep(HANGS.off, HANGS.every, part));
+    const wrong = isFumble ? smoothstep(TURNED.from, TURNED.over, part) - smoothstep(TURNED.sees, TURNED.right, part) : 0;
     const waves = smoothstep(HANGS.waves, HANGS.waves + 0.3, part) * (1 - smoothstep(HANGS.off - 0.4, HANGS.off, part));
     lay(back, [0, 0, 0]);
     lay(portrayed, [-0.42, WALL.y, WALL.z]);
     lay(neighbours, [0.42, WALL.y, WALL.z], { lean: -0.04 });
     // From a chest to over a head, and on the nail.
-    lay(monkeyed, [-0.42, 0.72 + up * (WALL.y - 0.72), 0.73 + smoothstep(0, 0.5, up) * 0.13 - smoothstep(0.7, 1, up) * (0.86 - WALL.z - 0.09)], { tilt: -0.2 * (1 - up) });
+    lay(monkeyed, [-0.42, 0.72 + up * (WALL.y - 0.72), 0.68 + smoothstep(0, 0.5, up) * 0.18 - smoothstep(0.7, 1, up) * (0.86 - WALL.z - 0.09)], { tilt: 0.2 * (1 - up), lean: wrong * Math.PI });
     const wave = 2.3 + Math.sin(time * 8) * 0.28;
     const holds = 1 - waves;
-    const hanger: Person = { x: -0.44, z: 0.28, size: 1.02, turn: 0.25 * waves, looks: 0.7 * waves, arms: [{ out: 0.3, fore: (0.9 + up * 1.7) * holds }, { out: 0.3 + waves * (wave - 0.3), fore: (0.9 + up * 1.7) * holds }], color: DUCKS.bull };
+    const isHeld = 1 - smoothstep(0, 0.35, up);
+    // Its arms are short, so it jumps for the nail.
+    const jumps = Math.sin(clamp((up - 0.35) / 0.65, 0, 1) * Math.PI) * 0.16;
+    const wing = (side: -1 | 1, out: number) => stage.reach(monkeyed, [side * 0.27, -PICTURE.high / 2 + 0.03, -0.02], isHeld, { out, fore: (0.9 + up * 1.7) * holds });
+    const hanger: Person = { x: -0.44, y: jumps, z: 0.28, size: 1.02, turn: 0.25 * waves, looks: 0.7 * waves, arms: [wing(-1, 0.3), wing(1, 0.3 + waves * (wave - 0.3))], color: DUCKS.bull };
     stage.person(hanger);
     stage.person({ x: 0.46, z: 0.28, size: 1.02, turn: -0.25, looks: -0.6, arms: [{ out: 0.2 + waves * (wave - 0.2) }, { out: 0.2 }], color: DUCKS.whale });
   },
-  sounds(audio, before, time) {
-    if (comesRound(before, time, HANGS.on, HANGS.every)) audio.tock(2);
+  sounds(audio, before, time, seed) {
+    if (passes(before, time, HANGS.on, { every: HANGS.every, seed })) audio.tock(2);
   },
 });

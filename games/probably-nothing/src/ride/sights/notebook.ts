@@ -35,16 +35,16 @@ export class Written {
   readonly mesh: Label["mesh"];
   readonly wide: number;
   private readonly from: THREE.Vector3;
-  private constructor(words: string, wide: number, from: THREE.Vector3, size: number) {
+  private constructor(words: string, wide: number, from: THREE.Vector3, size: number, high: number) {
     [this.wide, this.from] = [wide, from];
-    this.mesh = new Label([{ text: words, size: size, font: FONTS.hand, weight: 400 }], wide, LINE.high * 0.92, { background: "#fffdf4", ink: INK, align: "left" }, 0.05).mesh;
+    this.mesh = new Label([{ text: words, size: size, font: FONTS.hand, weight: 400 }], wide, high, { background: "#fffdf4", ink: INK, align: "left" }, 0.05).mesh;
     this.mesh.geometry.translate(wide / 2, 0, 0);
     this.mesh.rotation.set(-0.16, from.x < 0 ? 0.1 : -0.1, 0);
     this.mesh.position.copy(from);
   }
-  static async load(words: string, wide: number, page: -1 | 1, line: number, size = 150): Promise<Written> {
+  static async load(words: string, wide: number, page: -1 | 1, line: number, size = 150, high = LINE.high * 0.92): Promise<Written> {
     await document.fonts.load(`400 40px ${FONTS.hand}`);
-    return new Written(words, wide, onPage(page < 0 ? -PAGE.wide + 0.05 : 0.06, line), size);
+    return new Written(words, wide, onPage(page < 0 ? -PAGE.wide + 0.05 : 0.06, line), size, high);
   }
   /** Returns where it ends now. */
   show(share: number): THREE.Vector3 {
@@ -81,9 +81,15 @@ export function layPencil(pencil: THREE.Object3D, point: THREE.Vector3, up: numb
   pencil.position.copy(hopsTo(LIES.at, point, up));
   pencil.rotation.set(LIES.tilt + (WRITES.tilt - LIES.tilt) * up, 0, LIES.lean + (WRITES.lean - LIES.lean) * up + wiggle, "YXZ");
 }
-/** Gets up from the tray in time for its line, writes it, and lies down again. */
-export function write(pencil: THREE.Object3D, line: Written, time: number, { from, to }: { from: number; to: number }): void {
-  const share = clamp((time - from) / (to - from), 0, 1);
-  const isWriting = share > 0 && share < 1;
-  layPencil(pencil, line.show(share), smoothstep(from - HOP.seconds, from, time) * (1 - smoothstep(to, to + HOP.seconds, time)), isWriting ? Math.sin(time * 22) * 0.04 : 0);
+/** Gets up from the tray in time for its line, or for more of them, writes, and lies down again. A longer line takes longer. */
+export function write(pencil: THREE.Object3D, lines: Written | readonly [Written, Written], time: number, { from, to }: { from: number; to: number }): void {
+  const [first, second] = lines instanceof Written ? [lines] : lines;
+  const isUp = smoothstep(from - HOP.seconds, from, time) * (1 - smoothstep(to, to + HOP.seconds, time));
+  const hops = second ? HOP.seconds / 2 : 0;
+  const ends = second ? from + ((to - from - hops) * first.wide) / (first.wide + second.wide) : to;
+  const [one, other] = [clamp((time - from) / (ends - from), 0, 1), clamp((time - ends - hops) / (to - ends - hops), 0, 1)];
+  const isWriting = (one > 0 && one < 1) || (other > 0 && other < 1);
+  const at = first.show(one);
+  if (second) at.copy(hopsTo(at, second.show(other), smoothstep(ends, ends + hops, time)));
+  layPencil(pencil, at, isUp, isWriting ? Math.sin(time * 22) * 0.04 : 0);
 }

@@ -38,7 +38,7 @@ test("a fault that is known may get smaller or turn into a lesser one, and may n
 });
 
 /** Texts in texts-known.json that are too small or gone too soon, and those that an upright phone never has in the picture at all. Whoever mends some makes these smaller, and nobody makes them larger. Only for tags with two sides did the first one rise, by five: ten more of their texts are in the picture on a phone now, and each side counts by itself. */
-const KNOWN_AT_MOST = { faults: 265, neverOnAPhone: 21 };
+const KNOWN_AT_MOST = { faults: 264, neverOnAPhone: 21 };
 test("what is known to be hard to read only ever gets less", () => {
   const known = JSON.parse(readFileSync(new URL("./texts-known.json", import.meta.url), "utf8")) as Record<string, Record<string, KnownFaults>>;
   const faults = Object.values(known).flatMap((texts) => Object.values(texts).flatMap((one) => Object.keys(one)));

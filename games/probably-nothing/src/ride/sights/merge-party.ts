@@ -2,9 +2,10 @@ import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import type { Person } from "../rooms/people.ts";
 import { board, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
+import { passes } from "./laps.ts";
 import { DUCKS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
-import { comesRound, sway } from "./sight.ts";
+import { sway } from "./sight.ts";
 
 // The night on which the machines were switched off: before anybody knows that it has worked, and after.
 
@@ -46,8 +47,9 @@ export const heldBreath = scene({
   },
   pose: (stage, { pandas, left, middle, right }, time) => {
     lay(pandas, [-0.06, 0, -0.62]);
-    const held = sway(time, BREATH);
-    const glance = smoothstep(0.7, 1, time % BREATH) * (1 - smoothstep(2, 2.3, time % BREATH));
+    const { part } = stage.lap(time, BREATH);
+    const held = sway(part, BREATH);
+    const glance = smoothstep(0.7, 1, part) * (1 - smoothstep(2, 2.3, part));
     const tremble = Math.sin(time * 31) * 0.012 * held;
     const standing = { size: 1.12, stretch: held * 0.07 };
     const up = 2.55 + held * 0.12;
@@ -90,7 +92,7 @@ export const theyCheer = scene({
       const hop = Math.abs(Math.sin((time / CHEERS_EVERY + i * 0.4) * Math.PI));
       stage.person({ x, z: 0.2 - i * 0.1, y: hop * 0.2, size: 0.98, turn: i ? -0.5 : 0.35, stretch: hop * 0.08, arms: [{ out: 2.5 + hop * 0.3 }, { out: 2.5 + hop * 0.3 }], color: i ? DUCKS.coldStorage : DUCKS.crab });
     }
-    const apart = Math.abs(Math.sin((time / CLAPS_EVERY) * Math.PI));
+    const apart = Math.abs(Math.sin((stage.lap(time, CLAPS_EVERY).part / CLAPS_EVERY) * Math.PI));
     stage.person({ x: -side * 0.58, z: -0.22, size: 1.45, turn: side * 0.15, looks: side * 0.1, nods: 0.12, arms: [{ fore: 1.35, out: -0.5 + apart * 0.6 }, { fore: 1.35, out: -0.5 + apart * 0.6 }], color: DUCKS.dog });
     const at = new THREE.Matrix4();
     for (let i = 0; i < PAPERS.count; i++) {
@@ -100,7 +102,7 @@ export const theyCheer = scene({
     }
     papers.instanceMatrix.needsUpdate = true;
   },
-  sounds: (audio, before, time) => {
-    if (comesRound(before, time, CLAPS_EVERY, CLAPS_EVERY)) audio.pop(0.8, 0.3);
+  sounds: (audio, before, time, seed) => {
+    if (passes(before, time, CLAPS_EVERY - 0.02, { every: CLAPS_EVERY, seed })) audio.pop(0.8, 0.3);
   },
 });

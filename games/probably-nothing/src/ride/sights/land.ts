@@ -25,9 +25,10 @@ export const land = scene({
     return { lawn, boat, can, sea, drops };
   },
   pose(stage, { lawn, boat, can, sea, drops }, time) {
-    const part = time % EVERY;
+    const { part } = stage.lap(time, EVERY);
     const pours = smoothstep(0.5, 0.9, part) * (1 - smoothstep(2.5, 2.9, part));
     const wet = smoothstep(1, 2.6, part) * (1 - smoothstep(3.1, 4.7, part));
+    sea.visible = wet > 0;
     lay(lawn, [0.02, 0, 0], {}, 0.96);
     lay(sea, [POND.x, 0.055, POND.z]);
     sea.scale.set(wet + 0.001, 1, wet + 0.001);

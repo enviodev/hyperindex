@@ -2,10 +2,10 @@ import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { wingTo } from "../rooms/people.ts";
+import { passes } from "./laps.ts";
 import { bigPencil } from "./notebook.ts";
 import { pigeon, PIGEON_NECK } from "./pigeon.ts";
 import { lay, scene } from "./scene.ts";
-import { comesRound } from "./sight.ts";
 
 const OFFERS = { every: 3.4 };
 const DESK = 0.5;
@@ -30,9 +30,9 @@ export const moneyBack = scene({
     const [{ body, head, wing }, other, pen, wood] = await Promise.all([pigeon(), pigeon().then((bird) => bird.wing), bigPencil("#5f9be0"), desk.glue()]);
     return { wood, body, head, wing, other, pen, paper, banner };
   },
-  pose(_stage, { wood, body, head, wing, other, pen, paper, banner }, time) {
+  pose(stage, { wood, body, head, wing, other, pen, paper, banner }, time) {
     const size = 1.45;
-    const part = time % OFFERS.every;
+    const { part } = stage.lap(time, OFFERS.every);
     const offers = smoothstep(0.2, 0.7, part) * (1 - smoothstep(2.5, 3, part));
     const bobs = Math.abs(Math.sin(time * 3)) * 0.03;
     const x = -0.1;
@@ -48,7 +48,7 @@ export const moneyBack = scene({
     other.scale.multiplyScalar(size);
     lay(paper as THREE.Object3D, [SLOPE.x, DESK + 0.03 + (SLOPE.deep / 2) * Math.sin(SLOPE.tilt), SLOPE.z], { tilt: SLOPE.tilt });
   },
-  sounds(audio, before, time) {
-    if (comesRound(before, time, 0.5, OFFERS.every)) audio.squeak(1.4, 0.5);
+  sounds(audio, before, time, seed) {
+    if (passes(before, time, 0.5, { every: OFFERS.every, seed })) audio.squeak(1.4, 0.5);
   },
 });

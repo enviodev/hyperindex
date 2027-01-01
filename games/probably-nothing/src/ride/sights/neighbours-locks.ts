@@ -1,24 +1,25 @@
 import * as THREE from "three";
-import { smoothstep } from "../../engine/math.ts";
+import { clamp, smoothstep } from "../../engine/math.ts";
 import type { Arm, Person } from "../rooms/people.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { coin } from "./coins.ts";
 import { type Glow, glowing, shine } from "./glow.ts";
 import { coinJar } from "./jar.ts";
-import { type At, DUCKS, lay, scene } from "./scene.ts";
+import { passes } from "./laps.ts";
+import { type At, between, DUCKS, flies, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { comesRound } from "./sight.ts";
+import { along, comesRound, lasts, steps } from "./sight.ts";
 import { HOUSE, yellowDoor } from "./yellow-door.ts";
 
 // The evening on which the neighbours change each other's locks.
 
-const between = (from: At, to: At, share: number, hop = 0): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
 /** Its middle is at the origin. */
 export function padlock(color: string): Promise<THREE.Group> {
   return new Workbench(`padlock ${color}`).add("gloss", put(board(0.24, 0.2, 0.1, 0.035), 0, 0, 0), color).add("gloss", cutTorus(0.075, 0.023, Math.PI).translate(0, 0.1, 0), "#c9d3df").add("gloss", ball(0.03, 0, 0.01, 0.05), "#4a3a6a").add("gloss", put(board(0.02, 0.06, 0.012, 0.004), 0, -0.03, 0.052), "#4a3a6a").glue();
 }
 const TIPTOE = 1.1;
-const LEAVING = 6.6;
+/** They get so far, and then the last one thinks it has heard something, and all of them are back where they were. */
+const LEAVING = { every: 6.6, out: 5, back: 5.5, home: 6.4 };
 /** The machine goes on by itself, and three makers go out as quietly as they can. The last one looks round once. */
 export const makersTiptoeOut = scene({
   still: 2.6,
@@ -48,17 +49,18 @@ export const makersTiptoeOut = scene({
     lay(large, [x - 0.3, 1.02, -0.36], { lean: time * 1.4 });
     lay(small, [x + 0.08, 1.02, -0.36], { lean: -time * 2.1 + 0.2 });
     // One behind another, out past whoever comes by, each on the points of their feet.
-    const gone = (time % LEAVING) / LEAVING;
+    const { part } = stage.lap(time, LEAVING.every);
+    const gone = clamp(part / LEAVING.out, 0, 1);
+    const isBack = smoothstep(LEAVING.back, LEAVING.home, part);
     for (const [i, color] of [DUCKS.coldStorage, DUCKS.bull, DUCKS.crab].entries()) {
       const step = Math.abs(Math.sin((time / TIPTOE + i * 0.35) * Math.PI));
-      const along = 1.03 - i * 0.51 + gone * 0.3;
+      const ahead = 1.03 - i * 0.51 + gone * (1 - isBack) * 0.3;
       const looksRound = i === 2 ? Math.sin(smoothstep(0.3, 0.6, gone) * Math.PI) : 0;
-      const isIn = smoothstep(0, 0.06, gone) * (1 - smoothstep(0.94, 1, gone));
-      stage.person({ x: -side * (0.12 - i * 0.42), z: along, size: Math.max(0.01, 0.88 * isIn), turn: -side * 0.75, tilt: 0.1, stretch: 0.02 + step * 0.08, looks: side * looksRound * 1.2, color, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] });
+      stage.person({ x: -side * (0.12 - i * 0.42), z: ahead, size: 0.88, turn: -side * 0.75, tilt: 0.1, stretch: 0.02 + step * 0.08, looks: side * looksRound * 1.2, color, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] });
     }
   },
   sounds: (audio, before, time) => {
-    if (comesRound(before, time, 0.4, 1.6)) audio.tock(0, 0.2);
+    if (comesRound(before, time, TIPTOE, TIPTOE * 2)) audio.tock(0, 0.2);
   },
 });
 
@@ -67,6 +69,8 @@ const GIVEN = { x: 0.19, y: 0.35, z: 0.41, behind: 0.07 };
 const onHand = (hand: number): At => [hand * GIVEN.x, GIVEN.y, GIVEN.z];
 const holdsOut = (hand: number): Arm => ({ to: [hand * GIVEN.x, GIVEN.y, GIVEN.z - GIVEN.behind] });
 const PAYS = 4.6;
+/** Seconds from and to: into the box of tools, and the next one out of the jar. */
+const [INTO_THE_BOX, OUT_OF_THE_JAR] = [[2.7, 3.1], [3.85, 4.5]] as const;
 /** The jar that belonged to everybody, ten years on. What is left in it pays for locks, and whoever carried it to safety hands it out. */
 export const leftOverCoins = scene({
   still: 1.7,
@@ -85,22 +89,32 @@ export const leftOverCoins = scene({
     for (const part of [glass, dust, coins]) lay(part, jar, {}, 0.71);
     coins.scale.y *= 0.42;
     lay(box, [side * 0.42, 0, 0.78], { turn: side * 0.3 }, 0.9);
-    const part = time % PAYS;
-    const gives = smoothstep(0.7, 1.4, part), takes = smoothstep(1.6, 2.3, part), again = smoothstep(PAYS - 0.4, PAYS, part);
-    const keeper: Person = { x: -side * 0.5, z: -0.62, size: 1.2, turn: side * (1.2 - gives * 1.2), nods: 0.12 * gives, color: DUCKS.dog, arms: side < 0 ? [holdsOut(-1), { out: 0.1 }] : [{ out: 0.1 }, holdsOut(1)] };
-    const smith: Person = { x: -side * 0.48, z: 0.62, size: 1.16, turn: side * (2.7 - takes * 2.2), looks: side * 0.2, nods: 0.16, color: DUCKS.shill, arms: [holdsOut(-1), holdsOut(1)] };
+    const { part } = stage.lap(time, PAYS);
+    const gives = lasts(part, 0.7, 1.4, PAYS), takes = lasts(part, 1.6, 2.3, PAYS);
+    const turnsBack = steps(along(part, [PAYS - 0.7, PAYS]));
+    const keeper: Person = { x: -side * 0.5, y: turnsBack, z: -0.62, size: 1.2, turn: side * (1.2 - gives * 1.2), nods: 0.12 * gives, color: DUCKS.dog, arms: side < 0 ? [holdsOut(-1), { out: 0.1 }] : [{ out: 0.1 }, holdsOut(1)] };
+    const smith: Person = { x: -side * 0.45, y: turnsBack, z: 0.6, size: 1.16, turn: side * (2.7 - takes * 2.2), looks: side * 0.2, nods: 0.16, color: DUCKS.shill, arms: [holdsOut(-1), holdsOut(1)] };
     stage.person(keeper);
     stage.person(smith);
     const [from, to] = [new THREE.Object3D(), new THREE.Object3D()];
     stage.pin(from, keeper, onHand(side));
     // Below the chin, or it is before two faces.
     stage.pin(to, smith, onHand(side));
-    lay(paid, between(from.position.toArray(), to.position.toArray(), smoothstep(1.3, 1.7, part), 0.12), { turn: side * 0.2 }, smoothstep(0, 0.3, part) * (1 - again));
+    const inTheBox = along(part, INTO_THE_BOX);
+    const isNext = part > OUT_OF_THE_JAR[0];
+    if (isNext) {
+      lay(paid, [jar[0], 0.18, jar[2]], { tilt: Math.PI / 2 });
+      flies(paid, along(part, OUT_OF_THE_JAR), from.position.toArray(), { turn: side * 0.2 }, 0.95);
+    } else {
+      lay(paid, between(from.position.toArray(), to.position.toArray(), smoothstep(1.3, 1.7, part), 0.12), { turn: side * 0.2 });
+      flies(paid, inTheBox, [side * 0.42, 0.08, 0.78], { turn: side * 0.3 }, 0.3);
+    }
+    paid.visible = isNext || inTheBox < 1;
     // And the lock is there for whoever comes next.
     stage.pin(lock, smith, onHand(-side), { size: 0.85 });
   },
-  sounds: (audio, before, time) => {
-    if (comesRound(before, time, 1.7, PAYS)) audio.plate();
+  sounds: (audio, before, time, seed) => {
+    if (passes(before, time, 1.7, { every: PAYS, seed })) audio.plate();
   },
 });
 
@@ -113,6 +127,8 @@ async function lantern(): Promise<{ body: THREE.Group; flame: Glow }> {
   return { body: group.add(flame), flame };
 }
 const CHANGES = 6;
+/** Seconds from and to: what is taken out from behind somebody, and what is put away there. */
+const [FRESH, LAMP, OLD_AWAY, LAMP_AWAY, FRESH_AWAY, OLD_AGAIN] = [[0.6, 1.05], [2.05, 2.5], [4.05, 4.5], [4.75, 5.2], [4.65, 5.1], [5.4, 5.9]] as const;
 /** Where the bow of a lantern hangs on a wing, for a duck a metre tall, and how high it is over the lantern's foot. */
 const LANTERN = { x: 0.31, y: 0.42, z: 0.36, bow: 0.45 };
 const bowOf = (hand: number): At => [hand * LANTERN.x, LANTERN.y, LANTERN.z];
@@ -130,22 +146,27 @@ export const newLockAndALamp = scene({
     const { side } = stage;
     lay(front, [side * 0.1, 0, -0.95]);
     for (const [glow, level] of [[window, 1], [light, 1.6], [other, 1.6]] as const) shine(glow, level);
-    const part = time % CHANGES;
-    const off = smoothstep(0.5, 1, part), on = smoothstep(1.4, 1.9, part), turns = smoothstep(2.3, 2.9, part), gives = smoothstep(2.9, 3.7, part), again = smoothstep(CHANGES - 0.4, CHANGES, part);
+    const { part } = stage.lap(time, CHANGES);
+    const off = smoothstep(0.5, 1, part), on = smoothstep(1.4, 1.9, part), turns = lasts(part, 2.3, 2.9, CHANGES), gives = lasts(part, 2.9, 3.7, CHANGES);
     const hasp: At = [side * 0.1 + HOUSE.door.x + HOUSE.door.wide / 2 - 0.08, 0.86, -0.5];
-    const helper: Person = { x: hasp[0] - 0.46, z: 0, size: 1.3, turn: 2.3 - turns * 1.9, tilt: (1 - turns) * 0.05, nods: 0.1, color: DUCKS.hodler, arms: [{ fore: 1.35, out: 0.05 }, { fore: 1.7, out: 0.05, to: bowOf(1), reaches: smoothstep(1.9, 2.2, part) * (1 - smoothstep(3.2, 3.6, part)) }] };
-    const owner: Person = { x: hasp[0] + 0.56, z: 0.12, size: 1.25, turn: -0.75, looks: 0.35 - (1 - gives) * 0.45, nods: 0.05 + gives * 0.1, stretch: Math.sin(smoothstep(3.7, 4.3, part) * Math.PI) * 0.09, color: DUCKS.newcomer, arms: [{ fore: 0.4, out: 0.05, to: bowOf(-1), reaches: gives * (1 - again) }, { fore: 0.4 + gives * 0.35, out: 0.05 }] };
+    const helper: Person = { x: hasp[0] - 0.46, y: steps(along(part, [CHANGES - 0.7, CHANGES])), z: 0, size: 1.3, turn: 2.3 - turns * 1.9, tilt: (1 - turns) * 0.05, nods: 0.1, color: DUCKS.hodler, arms: [{ fore: 1.35, out: 0.05 }, { fore: 1.7, out: 0.05, to: bowOf(1), reaches: smoothstep(1.9, 2.2, part) * (1 - smoothstep(3.2, 3.6, part)) }] };
+    const owner: Person = { x: hasp[0] + 0.62, z: 0.12, size: 1.25, turn: -0.75, looks: 0.35 - (1 - gives) * 0.45, nods: 0.05 + gives * 0.1, stretch: Math.sin(smoothstep(3.7, 4.3, part) * Math.PI) * 0.09, color: DUCKS.newcomer, arms: [{ fore: 0.4, out: 0.05, to: bowOf(-1), reaches: gives }, { fore: 0.4 + gives * 0.35, out: 0.05 }] };
     for (const person of [helper, owner]) stage.person(person);
-    lay(old, between(hasp, [hasp[0] + 0.1, 0.17, -0.4], off), { lean: off * 1.4 }, 1 - again);
+    const isOldAgain = part > OLD_AGAIN[0];
+    lay(old, between(hasp, [hasp[0] + 0.1, 0.17, -0.4], isOldAgain ? 0 : off), { lean: isOldAgain ? 0 : off * 1.4 });
+    stage.fromBehind(old, helper, isOldAgain ? along(part, OLD_AGAIN) : 1 - along(part, OLD_AWAY));
     const [wing, from, to] = [new THREE.Object3D(), new THREE.Object3D(), new THREE.Object3D()];
-    stage.hold(wing, helper, 1);
-    lay(fresh, between(wing.position.toArray(), hasp, on, 0.05), {}, 1.15 * smoothstep(0.7, 0.9, part) * (1 - again));
+    stage.wasIn(wing, helper, 1);
+    lay(fresh, between(wing.position.toArray(), hasp, on, 0.05), {}, 1.15);
+    stage.fromBehind(fresh, helper, along(part, FRESH) - along(part, FRESH_AWAY));
     lay(mine, [hasp[0] - 0.05, 0, 0.55]);
     stage.pin(from, helper, hangsFrom(1.3, 1));
     stage.pin(to, owner, hangsFrom(1.25, -1));
-    lay(given, between(from.position.toArray(), to.position.toArray(), gives, 0.16), {}, smoothstep(2.1, 2.5, part) * (1 - again));
+    lay(given, between(from.position.toArray(), to.position.toArray(), gives, 0.16));
+    if (part < LAMP_AWAY[0]) stage.fromBehind(given, helper, along(part, LAMP));
+    else stage.fromBehind(given, owner, 1 - along(part, LAMP_AWAY));
   },
-  sounds: (audio, before, time) => {
-    if (comesRound(before, time, 1.9, CHANGES)) audio.tock(2, 0.5);
+  sounds: (audio, before, time, seed) => {
+    if (passes(before, time, 1.9, { every: CHANGES, seed })) audio.tock(2, 0.5);
   },
 });

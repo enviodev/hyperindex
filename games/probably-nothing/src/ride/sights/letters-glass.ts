@@ -1,16 +1,16 @@
 import * as THREE from "three";
-import { smoothstep } from "../../engine/math.ts";
+import { clamp, smoothstep } from "../../engine/math.ts";
 import { FONTS } from "../../engine/text.ts";
 import type { Person } from "../rooms/people.ts";
 import { board, cord, glassMaterial, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { counter, HATCH } from "./counter.ts";
-import { type At, DUCKS, lay, onPinned, scene } from "./scene.ts";
+import { passes } from "./laps.ts";
+import { type At, between, DUCKS, lay, onPinned, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { comesRound, sway } from "./sight.ts";
+import { sway } from "./sight.ts";
 
 // July 2023: everybody can read what everybody is paid, and now somebody wants to know whose it is.
 
-const between = (from: At, to: At, share: number, hop = 0): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
 
 const BOX = { wide: 0.62, high: 0.46, deep: 0.34, y: 1.02 };
 /** A letterbox on its post, all of glass, and the letter in it. */
@@ -44,7 +44,7 @@ export const glassLetterboxes = scene({
     const { side } = stage;
     lay(mine, [-side * 0.4, 0, 0.12], { turn: -side * 0.05 }, 1.1);
     lay(theirs, [side * 0.42, 0, -0.62], { turn: -side * 0.15 }, 1.1);
-    const part = time % NODS;
+    const { part } = stage.lap(time, NODS);
     const bends = smoothstep(0.2, 0.9, part) * (1 - smoothstep(3.1, 3.5, part));
     const nods = part > 1.5 && part < 2.7 ? Math.sin((part - 1.5) * Math.PI * 3.33) ** 2 : 0;
     const reader: Person = { x: side * 0.52, z: 0.34, size: 1.42, turn: -side * 1.25, tilt: 0.05 + bends * 0.16, looks: 0.1 * side, nods: 0.05 + nods * 0.3, arms: [{ fore: 0.5 + bends * 0.4, out: 0.1 }, { fore: 0.5 + bends * 0.4, out: 0.1 }], color: DUCKS.newcomer };
@@ -87,7 +87,7 @@ export const aSweetPerName = scene({
     const { side } = stage;
     lay(shop, [0, 0, -0.62]);
     lay(sweets, [-side * 0.37, HATCH.hole.bottom + 0.01, -0.28], {}, 1.15);
-    const part = time % PAYS;
+    const { part } = stage.lap(time, PAYS);
     // They spy over the line, and then turn round for what they get.
     const spies = 1 - smoothstep(1.5, 1.9, part) * (1 - smoothstep(3.9, 4.4, part));
     const reaches = smoothstep(1.8, 2.4, part) * (1 - smoothstep(2.9, 3.4, part));
@@ -107,10 +107,13 @@ export const aSweetPerName = scene({
     const palm = between([side * 0.02, HATCH.hole.bottom + 0.1, -0.1], [side * 0.12, 1.16, 0], reaches);
     const hand = new THREE.Object3D();
     stage.pin(hand, spy, [-side * GETS[0], GETS[1], GETS[2]]);
-    lay(paid, between([palm[0], palm[1] + 0.05, palm[2]], hand.position.toArray(), has, 0.1), { turn: side * 0.5, lean: 0.3 }, part > 1.8 ? 1 - smoothstep(3.6, 3.9, part) : 0);
+    // It comes out from under the others in the bowl.
+    const offered = between([-side * 0.37, HATCH.hole.bottom + 0.13, -0.28], [palm[0], palm[1] + 0.05, palm[2]], smoothstep(0.9, 1.8, part), 0.3);
+    lay(paid, between(offered, hand.position.toArray(), has, 0.1), { turn: side * 0.5, lean: 0.3 });
+    stage.fromBehind(paid, spy, 1 - clamp((part - 3.5) / 0.9, 0, 1));
   },
-  sounds: (audio, before, time) => {
-    if (comesRound(before, time, 2.7, PAYS)) audio.pop(1.4, 0.4);
+  sounds: (audio, before, time, seed) => {
+    if (passes(before, time, 2.7, { every: PAYS, seed })) audio.pop(1.4, 0.4);
   },
 });
 

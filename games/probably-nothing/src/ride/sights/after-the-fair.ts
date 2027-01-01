@@ -4,9 +4,9 @@ import type { Person } from "../rooms/people.ts";
 import { plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { coin } from "./coins.ts";
 import { counter, HATCH, shutter } from "./counter.ts";
+import { passes } from "./laps.ts";
 import { DUCKS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
-import { comesRound } from "./sight.ts";
 
 const LEAVES = 44;
 const STROKE = 1.7;
@@ -41,7 +41,7 @@ export const afterTheFair = scene({
   pose: (stage, { stall, leaves, broom }, time) => {
     const { side } = stage;
     lay(stall, [0, 0, -0.75]);
-    const part = (time % STROKE) / STROKE;
+    const part = stage.lap(time, STROKE).part / STROKE;
     const sweeps = smoothstep(0.1, 0.45, part) - smoothstep(0.6, 1, part);
     lay(leaves, [-side * (0.16 + sweeps * 0.04), 0, 0.5], {}, 0.8);
     leaves.scale.x *= 1 - sweeps * 0.05;
@@ -49,7 +49,7 @@ export const afterTheFair = scene({
     stage.person(sweeper);
     lay(broom, [side * (0.3 - sweeps * 0.2), 0.02, 0.86], { lean: -side * (0.3 - sweeps * 0.42), tilt: -0.12 });
   },
-  sounds: (audio, before, time) => {
-    if (comesRound(before, time, STROKE * 0.2, STROKE)) audio.tock(0, 0.25);
+  sounds: (audio, before, time, seed) => {
+    if (passes(before, time, STROKE * 0.2, { every: STROKE, seed })) audio.tock(0, 0.25);
   },
 });

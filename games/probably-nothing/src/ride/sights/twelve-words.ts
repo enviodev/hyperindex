@@ -3,10 +3,11 @@ import { FONTS } from "../../engine/text.ts";
 import type { Person } from "../rooms/people.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { shine } from "./glow.ts";
+import { passes } from "./laps.ts";
 import { pigeon, PIGEON_NECK } from "./pigeon.ts";
 import { DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { comesRound } from "./sight.ts";
+import { lasts } from "./sight.ts";
 import { HOUSE, yellowDoor } from "./yellow-door.ts";
 
 const ASKS = 5;
@@ -33,13 +34,13 @@ export const twelveWords = scene({
     const { side } = stage;
     lay(front, [side * 0.1, 0, -0.95]);
     shine(window, 1);
-    const part = time % ASKS;
+    const { part } = stage.lap(time, ASKS);
     const shut = smoothstep(SHUTS, SHUTS + 0.25, part) * (1 - smoothstep(4.2, 4.8, part));
     door.rotation.y = -1.75 * (1 - shut);
     const doorX = side * 0.1 + HOUSE.door.x;
     const says = part < SHUTS ? Math.sin((part / SHUTS) * Math.PI * 6) : 0;
-    const owner: Person = { x: doorX, y: 0.08, z: -0.6 - shut * 0.32, size: 1.18, turn: 0.35 - 0.12 * Math.sin(smoothstep(1.2, 2.3, part) * Math.PI * 4), nods: 0.05, color: DUCKS.moon, arms: [{ fore: 0.4, out: -0.2 }, { fore: 0.5 + smoothstep(2, 2.4, part) * 0.8, out: 0.1 }] };
-    if (shut < 0.98) stage.person(owner);
+    const owner: Person = { x: doorX, y: 0.08, z: -0.6 - shut * 0.32, size: 1.18, turn: 0.35 - 0.12 * Math.sin(smoothstep(1.2, 2.3, part) * Math.PI * 4), nods: 0.05, color: DUCKS.moon, arms: [{ fore: 0.4, out: -0.2 }, { fore: 0.5 + lasts(part, 2, 2.4, ASKS) * 0.8, out: 0.1 }] };
+    stage.person(owner);
     // The door has made it jump a little, and it keeps smiling.
     const jolt = shut * Math.exp(-Math.max(0, part - SHUTS) * 5) * 0.2;
     lay(bird, [0.42, jolt, 0.12], { turn: -0.75 + shut * 0.75, tilt: says * 0.04 }, PIGEON);
@@ -48,7 +49,7 @@ export const twelveWords = scene({
     lay(sign, [0.52, 0.75 + jolt, -0.2], { turn: -0.12, lean: -0.08 + says * 0.03 }, 1.0);
     lay(gift, [0.0, 0.42 + jolt * 1.3 + says * 0.015, 0.38], { turn: 0.15 });
   },
-  sounds: (audio, before, time) => {
-    if (comesRound(before, time, SHUTS + 0.2, ASKS)) audio.tock(0, 0.6);
+  sounds: (audio, before, time, seed) => {
+    if (passes(before, time, SHUTS + 0.2, { every: ASKS, seed })) audio.tock(0, 0.6);
   },
 });

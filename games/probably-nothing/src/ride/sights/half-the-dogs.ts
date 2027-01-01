@@ -1,12 +1,13 @@
 import * as THREE from "three";
-import { clamp, Random, smoothstep } from "../../engine/math.ts";
+import { clamp, lerp, Random, smoothstep } from "../../engine/math.ts";
 import { board, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
 import { counter, HATCH } from "./counter.ts";
-import { DUCKS, lay, scene } from "./scene.ts";
+import { type Lap, passes } from "./laps.ts";
+import { DUCKS, flies, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
-import { comesRound } from "./sight.ts";
+import { lasts } from "./sight.ts";
 
 const FUR = "#eba75e";
 /** For a mountain of them: a dog in as few triangles as it can be told from a cat. */
@@ -39,7 +40,13 @@ const slippers = (): Promise<THREE.Group> => {
 /** The same coat in both halls, and the same slippers. */
 const AT_HOME = { size: 1.42, color: DUCKS.whale };
 
-const FALLS = { every: 1.5, lands: 0.55 };
+const FALLS = { every: 1.5, lands: 0.55, sinks: 1.24 };
+/** Behind the owner, over the board above the door, and down on the top of the hill. */
+const [FROM, TO] = [[0.24, 1.36, -1.37], [0.1, 0.92, 0.42]] as const;
+const HIGH = 1.75;
+/** Now and then one stays on the owner's bill for a moment, right before both eyes. */
+const ON_THE_BILL = { from: 0.4, until: 0.85, lands: 1.1, high: 1.1, at: [0.02, 1.78, -0.14] } as const;
+const dogLandsAt = ({ isFumble }: Pick<Lap, "isFumble">): number => (isFumble ? ON_THE_BILL.lands : FALLS.lands);
 /** Somebody opens the front door, and there they are. One more comes down the hill of them. */
 export const halfTheDogs = scene({
   still: 1,
@@ -55,23 +62,37 @@ export const halfTheDogs = scene({
     lay(door, [0, 0, -0.75]);
     lay(hill, [0, 0, 0.32]);
     lay(large, [-0.3, 0.31, 1.08], { tilt: -0.22, turn: 0.15, lean: -0.12 });
-    const part = time % FALLS.every;
-    const falls = clamp(part / FALLS.lands, 0, 1);
-    const rolls = clamp((part - FALLS.lands) / (FALLS.every - FALLS.lands), 0, 1);
-    lay(one, [0.1 + rolls * 0.5, 0.92 + (1 - falls ** 2) * 1.5 - rolls ** 1.3 * 0.8, 0.42 + rolls * 0.75], { lean: -rolls * 6 - falls }, 1.35);
-    const starts = Math.sin(clamp((part - FALLS.lands) / 0.4, 0, 1) * Math.PI);
+    const { part, isFumble } = stage.lap(time, FALLS.every);
+    const lands = dogLandsAt({ isFumble });
+    const falls = clamp(part / lands, 0, 1);
+    const rolls = clamp((part - lands) / (FALLS.sinks - lands), 0, 1);
+    const sinks = smoothstep(FALLS.sinks, FALLS.every, part);
+    lay(one, FROM, {}, 1.35);
+    if (isFumble && part < lands) {
+      flies(one, clamp(part / ON_THE_BILL.from, 0, 1), ON_THE_BILL.at, {}, ON_THE_BILL.high);
+      flies(one, clamp((part - ON_THE_BILL.until) / (lands - ON_THE_BILL.until), 0, 1), TO, { lean: -1 }, 0.15);
+    } else {
+      // Fast as long as the door is before it, so that one has time to see it come down.
+      flies(one, falls * (1.4 - 0.4 * falls), TO, { lean: -1 }, HIGH);
+      lay(one, [one.position.x + rolls * 0.42, one.position.y - rolls ** 1.3 * 0.7, one.position.z + rolls * 0.6], { lean: -rolls * 5 - falls }, 1.35);
+    }
+    // In between the others, at the foot of the hill.
+    flies(one, sinks, [0.1, 0.22, 0.4], { lean: -6, tilt: -0.5 });
+    const starts = Math.sin(clamp((part - lands) / 0.4, 0, 1) * Math.PI);
     const owner: Person = { ...AT_HOME, x: 0, y: 0.42 + starts * 0.04, z: -0.72, nods: 0.32, looks: Math.sin(time * 1.4) * 0.35, arms: [{ out: 0.6 + starts * 0.7, fore: 0.5 }, { out: 0.6 + starts * 0.7, fore: 0.5 }] };
     stage.person(owner);
     stage.pin(feet, owner, [0, 0, 0]);
   },
-  sounds(audio, before, time) {
-    if (comesRound(before, time, FALLS.lands, FALLS.every)) audio.pop(1.4, 0.45);
+  sounds(audio, before, time, seed) {
+    if (passes(before, time, dogLandsAt, { every: FALLS.every, seed })) audio.pop(1.4, 0.45);
   },
 });
 
 /** How much larger than usual the bottle of air is, or nobody can read what it is. */
 const BOTTLE = 1.35;
-const TIPS = { every: 5.4, up: 0.5, over: 1.4, gives: 2, given: 2.7, back: 4.4 };
+const TIPS = { every: 5.4, up: 0.5, over: 1.4, gives: 2, given: 2.7, back: 4.1, carried: 4.7 };
+/** Behind the dark of the hatch. */
+const INSIDE = -1.15;
 /** They are tipped in, and bottles of air for people who can't breathe come out of the other end. */
 export const forHospitals = scene({
   still: 3.2,
@@ -87,22 +108,26 @@ export const forHospitals = scene({
     return { shop, cart, load, air, feet };
   },
   pose(stage, { shop, cart, load, air, feet }, time) {
-    const part = time % TIPS.every;
+    const { part } = stage.lap(time, TIPS.every);
     const tips = smoothstep(TIPS.up, TIPS.over, part) * (1 - smoothstep(TIPS.back, TIPS.back + 0.7, part));
     lay(shop, [0.04, 0, -0.75]);
     lay(cart, [0.22, tips * 0.2, -0.01], { turn: 2.35, tilt: tips * 0.6 });
-    // Over the edge of it, and up into the hatch, as dogs do.
-    const goes = smoothstep(TIPS.over - 0.35, TIPS.gives, part);
-    lay(load, [0.14, 0.38 + goes * (HATCH.hole.bottom - 0.3) + Math.sin(goes * Math.PI) * 0.3, 0.07 - goes * 0.74], {}, goes >= 1 ? 0 : 1 - smoothstep(TIPS.every - 0.01, TIPS.every, part));
-    if (part > TIPS.back + 0.7) lay(load, [0.14, 0.38, 0.07], {}, smoothstep(TIPS.back + 0.7, TIPS.every, part));
-    const gives = smoothstep(TIPS.gives, TIPS.given, part);
-    lay(air, [0.32, HATCH.hole.bottom + 0.02, -0.66 + gives * 0.3], { lean: Math.sin(clamp((part - TIPS.given) / 0.6, 0, 1) * Math.PI * 3) * 0.08 * (1 - clamp((part - TIPS.given) / 0.6, 0, 1)) }, BOTTLE * gives * (1 - smoothstep(TIPS.every - 0.4, TIPS.every, part)));
+    const gives = lasts(part, TIPS.gives, TIPS.given, TIPS.every, TIPS.every - TIPS.carried);
+    const settles = clamp((part - TIPS.given) / 0.6, 0, 1);
+    lay(air, [0.32, HATCH.hole.bottom + 0.02, lerp(INSIDE, -0.36, gives)], { lean: Math.sin(settles * Math.PI * 3) * 0.08 * (1 - settles) }, BOTTLE);
+    air.visible = gives > 0;
     const owner: Person = { ...AT_HOME, size: 1.05, x: -0.38, z: 0.68, turn: 2.35, tilt: tips * 0.12, looks: -0.7 * gives, nods: 0.1, arms: [{ out: 0.05, fore: 0.7 + tips * 0.9 }, { out: 0.05, fore: 0.7 + tips * 0.9 }] };
     stage.person(owner);
     stage.pin(feet, owner, [0, 0, 0]);
+    // Over the edge of it, and up into the hatch, as dogs do. The next ones come later.
+    const goes = smoothstep(TIPS.over - 0.35, TIPS.gives, part);
+    lay(load, [0.14, 0.38, 0.07]);
+    if (part < TIPS.carried) lay(load, [0.14, 0.38 + goes * (HATCH.hole.bottom - 0.3) + Math.sin(goes * Math.PI) * 0.3, lerp(0.07, INSIDE, goes)]);
+    else stage.fromBehind(load, owner, (part - TIPS.carried) / (TIPS.every - 0.1 - TIPS.carried));
   },
-  sounds(audio, before, time) {
-    if (comesRound(before, time, TIPS.over, TIPS.every)) audio.plate();
-    if (comesRound(before, time, TIPS.given, TIPS.every)) audio.pop(0.8, 0.5);
+  sounds(audio, before, time, seed) {
+    const laps = { every: TIPS.every, seed };
+    if (passes(before, time, TIPS.over, laps)) audio.plate();
+    if (passes(before, time, TIPS.given, laps)) audio.pop(0.8, 0.5);
   },
 });

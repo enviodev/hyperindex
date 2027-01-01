@@ -2,9 +2,10 @@ import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { coin } from "./coins.ts";
+import { lapAt, passes } from "./laps.ts";
 import { DUCKS, lay, scene } from "./scene.ts";
 import { ball, smallRobot } from "./shapes.ts";
-import { comesRound, Sight, type SightHost, type Spot, sway } from "./sight.ts";
+import { Sight, type SightHost, type Spot, sway } from "./sight.ts";
 
 // The second half of the ride of today: they have come to stay, and are serious about it.
 
@@ -48,6 +49,7 @@ const PAID = 1.5;
 /** A robot buys one crumb of something, and pays with one crumb of a coin. The bill is as long as the shop. */
 export class CrumbTill extends Sight {
   protected readonly still = 2.8;
+  private readonly laps = { every: CRUMBS_EVERY, seed: this.seed };
   private readonly robot: THREE.Group;
   private readonly crumb: THREE.Group;
   private readonly bill: THREE.Group;
@@ -66,7 +68,7 @@ export class CrumbTill extends Sight {
   }
   protected pose(time: number): void {
     const { side } = this;
-    const part = time % CRUMBS_EVERY;
+    const { part } = lapAt(time, this.laps);
     const hop = Math.sin(clamp((part - 0.5) / 0.4, 0, 1) * Math.PI);
     this.robot.position.set(-side * 0.62, hop * 0.13, 0.5);
     this.robot.rotation.set(0, side * 0.75, Math.sin(time * 2.1) * 0.03);
@@ -77,14 +79,14 @@ export class CrumbTill extends Sight {
     const rings = Math.exp(-Math.max(0, part - PAID) * 3) * (part > PAID ? 1 : 0);
     this.bell.position.set(side * 0.2, 1.12, -0.05);
     this.bell.rotation.z = Math.sin(part * 14) * 0.3 * rings;
-    // It comes out for much longer than anybody expects, and is torn off at the end of the round.
-    const long = 0.06 + smoothstep(PAID + 0.1, CRUMBS_EVERY - 0.6, part) * 0.94;
-    const falls = smoothstep(CRUMBS_EVERY - 0.35, CRUMBS_EVERY, part);
-    this.bill.position.set(side * 0.16, 1.0 - falls * 0.75, 0.33 + falls * 0.1);
-    this.bill.scale.set(1, long * (1 - falls * 0.85), 1);
+    // It comes out for much longer than anybody expects, and at the end of the round the till takes it back.
+    const back = 1 - smoothstep(CRUMBS_EVERY - 0.6, CRUMBS_EVERY, part);
+    const long = 0.06 + smoothstep(PAID + 0.1, CRUMBS_EVERY - 0.6, part) * back * 0.94;
+    this.bill.position.set(side * 0.16, 1, 0.33);
+    this.bill.scale.set(1, long, 1);
   }
   protected override sounds(before: number, time: number): void {
-    if (comesRound(before, time, PAID, CRUMBS_EVERY)) this.host.services.audio.plate();
+    if (passes(before, time, PAID, this.laps)) this.host.services.audio.plate();
   }
 }
 /** Round and butter yellow, with fat buttons, on a chest. */

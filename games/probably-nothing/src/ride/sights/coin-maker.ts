@@ -1,11 +1,12 @@
 import * as THREE from "three";
-import { clamp, smoothstep } from "../../engine/math.ts";
+import { clamp, lerp, smoothstep } from "../../engine/math.ts";
 import type { Grip } from "../../play/hands.ts";
 import { board, Label, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { springs } from "../rooms/people.ts";
 import { coin, type Stamp } from "./coins.ts";
+import { type Lap, lapAt, lapNumber, type Laps, passes } from "./laps.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { comesRound, Sight, type SightHost, type Spot } from "./sight.ts";
+import { Sight, type SightHost, type Spot } from "./sight.ts";
 
 /** Seconds from one coin to the next, and from the start of a round until it drops out. */
 const EVERY = 2.8;
@@ -13,14 +14,21 @@ const OUT = 1.05;
 const RADIUS = 0.2;
 /** How thick it is, lying down. */
 const FLAT = RADIUS * 0.17;
-/** So many lie about before the first is used again. By then nobody is there any more. */
+/** So many lie about before the first is needed again. */
 const LYING = 5;
-const SLOT = { y: 0.5, z: 0.36 };
+/** `inside` of the machine nothing is seen of it, and it takes so many seconds from there. */
+const SLOT = { y: 0.5, z: 0.36, inside: 0.16, seconds: 0.12 };
 const LANDS = { after: 0.42, z: 0.72 };
-const ROLLS = { until: 1.5, falls: 1.95 };
+const ROLLS = { until: 1.35, falls: 1.74 };
+/** The oldest gets up when a new one has come, and rolls round the machine to where nobody sees it. From, over and to, `x` on the way to the wall. */
+const LEAVES = { from: OUT + 0.45, stands: 0.25, seconds: 1.2, over: { x: 0.95, z: 0.3 }, to: { x: 0.05, z: -0.6 } };
+/** Now and then one comes out as thin as a leaf, and comes down like one. */
+const LEAF = { thin: 0.12, falls: 1.1, sways: 0.24 };
 /** The coin for whoever has pressed the machine: up before their eyes, once round, and down on the floor. */
 const YOURS = { up: 0.5, turns: 2.4, over: 3 };
 
+/** Whatever has landed is heard, a leaf as well. */
+const landsAt = ({ isFumble }: Lap): number => (isFumble ? OUT + LEAF.falls : OUT + ROLLS.falls);
 const hump = (t: number, at: number, wide: number) => Math.max(0, 1 - Math.abs(t - at) / wide);
 
 /** The press that makes a coin of whatever it meets. It takes a second, and that is what there is to know about it. */
@@ -33,6 +41,8 @@ export abstract class CoinMaker extends Sight {
   private readonly yours = new THREE.Group();
   private readonly grip: Grip;
   private pressedAt = -Infinity;
+  /** From then on it lies on the floor, and gets up from there. */
+  private isOnTheFloor = false;
   /** The way to the wall. The coins go there, and under the shelf. */
   private readonly rolls: 1 | -1;
 
@@ -53,46 +63,76 @@ export abstract class CoinMaker extends Sight {
   }
   private makeYours(): void {
     if (this.clock - this.pressedAt < YOURS.over) return;
+    this.isOnTheFloor = this.pressedAt > -Infinity;
     this.pressedAt = this.clock;
     this.host.services.audio.pop(0.8);
   }
   /** Runs for whoever wants no motion as well: what they press answers. */
   private clock = 0;
-  /** What stands around it, before a round's coin is out and after. `round` counts from 0. */
-  protected abstract others(round: number, part: number): void;
+  /** What stands around it, before a round's coin is out and after. */
+  protected abstract others(lap: Lap): void;
+  private get laps(): Laps {
+    return { every: EVERY, seed: this.seed };
+  }
   protected pose(time: number): void {
-    const round = Math.floor(time / EVERY);
-    const part = time - round * EVERY;
+    const now = lapAt(time, this.laps);
+    const { lap: round, part } = now;
     const strikes = hump(part, OUT, 0.13);
     this.wheel.rotation.z = -Math.PI * 2 * smoothstep(0.05, OUT, part);
     this.plunger.position.y = 0.1 * smoothstep(0.1, OUT - 0.15, part) * (part < OUT ? 1 : 0) - strikes * 0.05;
     // Down, and as much wider. Then it stands up straighter than it is, because it is proud.
-    const proud = hump(part, OUT + 0.45, 0.4) * 0.05;
+    const proud = hump(part, OUT + 0.45, 0.4) * (now.isFumble ? -0.03 : 0.05);
     this.machine.scale.set(1 + strikes * 0.05 - proud * 0.5, 1 - strikes * 0.08 + proud, 1 + strikes * 0.05 - proud * 0.5);
     for (const [i, made] of this.coins.entries()) {
-      // The last one of these that has dropped out by now.
-      const turn = Math.floor((round - (part < OUT ? 1 : 0) - i) / LYING);
+      // The last one of these that has dropped out by now, or is about to.
+      const turn = Math.floor((round - (part < OUT - SLOT.seconds ? 1 : 0) - i) / LYING);
       const number = turn * LYING + i;
       made.visible = number >= 0;
-      if (made.visible) this.drop(made, i, time - number * EVERY - OUT);
+      if (made.visible) this.drop(made, i, time, number, number === round - LYING + 1 ? part : number <= round - LYING ? EVERY : 0);
     }
-    this.others(round, part);
+    this.others(now);
     this.showYours(this.clock - this.pressedAt);
   }
-  private drop(made: THREE.Group, i: number, age: number): void {
-    const flies = clamp(age / LANDS.after, 0, 1);
-    const rolled = smoothstep(LANDS.after, ROLLS.until, age) * (0.3 + (i % 3) * 0.16);
-    const falls = springs(clamp((age - ROLLS.until) / (ROLLS.falls - ROLLS.until), 0, 1));
-    const z = SLOT.z + (LANDS.z + (i % 2) * 0.3 - SLOT.z) * flies;
-    made.position.set(this.rolls * rolled, SLOT.y * (1 - flies ** 2) + RADIUS * flies ** 2 + 0.1 * Math.sin(flies * Math.PI) - (RADIUS - FLAT) * falls, z);
-    made.rotation.set(-(Math.PI / 2) * falls, 0, (-this.rolls * rolled) / RADIUS);
+  /** `leaves` is the second of the lap in which it has to be gone, or 0. */
+  private drop(made: THREE.Group, i: number, time: number, number: number, leaves: number): void {
+    const { begins, isFumble } = lapNumber(number, this.laps);
+    const age = time - begins - OUT;
+    const flies = clamp(age / (isFumble ? LEAF.falls : LANDS.after), 0, 1);
+    const sways = isFumble ? Math.sin(flies * Math.PI * 3) * (1 - flies) : 0;
+    const rolled = isFumble ? 0.1 * flies : smoothstep(LANDS.after, ROLLS.until, age) * (0.3 + (i % 3) * 0.16);
+    const stands = smoothstep(LEAVES.from, LEAVES.from + LEAVES.stands, leaves);
+    const falls = (isFumble ? smoothstep(0, 0.4, age) : springs(clamp((age - ROLLS.until) / (ROLLS.falls - ROLLS.until), 0, 1))) * (1 - stands);
+    const slides = clamp(age / SLOT.seconds + 1, 0, 1);
+    const z = SLOT.inside + (SLOT.z - SLOT.inside) * slides + (LANDS.z + (i % 2) * 0.3 - SLOT.z) * flies;
+    const down = isFumble ? flies : flies ** 2;
+    const [tilt, thin] = [(Math.PI / 2) * falls, isFumble ? LEAF.thin : 1];
+    // So high is its middle when it stands on its edge like that: it rocks on the floor, and not into it.
+    const high = RADIUS * Math.abs(Math.cos(tilt)) + FLAT * thin * Math.sin(tilt);
+    made.position.set(this.rolls * (rolled + sways * LEAF.sways), SLOT.y * (1 - down) + RADIUS * down + 0.1 * Math.sin(flies * Math.PI) - (RADIUS - high) * flies, z);
+    made.rotation.set(-tilt, 0, (-this.rolls * rolled) / RADIUS + sways * 0.5, "YXZ");
+    made.scale.z = thin;
+    if (stands > 0) this.leave(made, smoothstep(LEAVES.from + LEAVES.stands, LEAVES.from + LEAVES.stands + LEAVES.seconds, leaves));
+  }
+  /** On its edge from where it stands now, along a bend. */
+  private leave(made: THREE.Group, share: number): void {
+    const { over, to } = LEAVES;
+    const [x, z] = [Math.abs(made.position.x), made.position.z];
+    const along = (from: number, by: number, end: number) => from * (1 - share) ** 2 + 2 * by * share * (1 - share) + end * share ** 2;
+    const ahead = (from: number, by: number, end: number) => (by - from) * (1 - share) + (end - by) * share;
+    made.position.set(this.rolls * along(x, over.x, to.x), made.position.y, along(z, over.z, to.z));
+    // First it turns to where it goes.
+    made.rotation.y = Math.atan2(-ahead(z, over.z, to.z), this.rolls * ahead(x, over.x, to.x)) * smoothstep(0, 0.2, share);
+    made.rotation.z -= (share * LEAVES.over.x * 2) / RADIUS;
   }
   private showYours(ago: number): void {
     this.yours.visible = ago < 1e3;
     if (!this.yours.visible) return;
     const up = springs(clamp(ago / YOURS.up, 0, 1)) * (1 - smoothstep(YOURS.turns, YOURS.over, ago));
-    this.yours.position.set(this.rolls * 0.42, FLAT + 0.02 + up * 1.15, 0.85);
-    this.yours.rotation.set(-(Math.PI / 2) * (1 - up), this.host.services.gfx.reducedMotion ? 0 : Math.PI * 2 * smoothstep(YOURS.up, YOURS.up + 0.9, ago), 0);
+    // The first time it comes out of the slot as all the others do.
+    const comes = this.isOnTheFloor ? 1 : smoothstep(0, YOURS.up, ago);
+    const lies = this.isOnTheFloor || ago > YOURS.up ? 1 : 0;
+    this.yours.position.set(this.rolls * 0.42 * comes, lerp(SLOT.y, FLAT + 0.02 + up * 1.15, comes), lerp(SLOT.inside, 0.85, comes));
+    this.yours.rotation.set(-(Math.PI / 2) * (1 - up) * lies, this.host.services.gfx.reducedMotion ? 0 : Math.PI * 2 * smoothstep(YOURS.up, YOURS.up + 0.9, ago), 0);
     this.yours.scale.setScalar(1.15 + up * 0.35);
   }
   override update(dt: number): void {
@@ -102,8 +142,8 @@ export abstract class CoinMaker extends Sight {
   }
   protected override sounds(before: number, time: number): void {
     const { audio } = this.host.services;
-    if (comesRound(before, time, OUT, EVERY)) audio.pop(1.25, 0.45);
-    if (comesRound(before, time, OUT + ROLLS.falls, EVERY)) audio.plate();
+    if (passes(before, time, OUT, this.laps)) audio.pop(1.25, 0.45);
+    if (passes(before, time, landsAt, this.laps)) audio.plate();
   }
   override dispose(): void {
     this.host.hands.remove(this.grip);
@@ -173,10 +213,10 @@ export class FoodCoins extends CoinMaker {
     for (const [i, food] of foods.entries()) food.position.z = (1 - i) * 0.35;
     this.show(table);
   }
-  protected others(round: number, part: number): void {
-    // Whose turn it is jumps for joy.
+  protected others({ lap, part, isFumble }: Lap): void {
+    // Whose turn it is jumps for joy, if there is any.
     for (const [i, food] of this.foods.entries()) {
-      const jumps = round % LYING % 3 === i ? Math.sin(clamp((part - OUT - 0.1) / 0.5, 0, 1) * Math.PI) : 0;
+      const jumps = lap % LYING % 3 === i ? Math.sin(clamp((part - OUT - 0.1) / 0.5, 0, 1) * Math.PI) * (isFumble ? 0.25 : 1) : 0;
       food.position.y = STEPS[i]! + jumps * 0.24;
       food.scale.set(1 - jumps * 0.08, 1 + jumps * 0.12, 1 - jumps * 0.08);
     }

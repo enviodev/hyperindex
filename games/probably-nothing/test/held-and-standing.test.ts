@@ -31,20 +31,21 @@ const SLIPS = 0.005;
 /** The hardest squeeze and the longest stretch of a toy, one that falls over while it nods, and one that lies on its side. */
 const MOVED: readonly Partial<Extra>[] = [{ stretch: -0.22 }, { stretch: 0.06 }, { topple: 0.5, toppleAside: 0.3, nods: 0.2, tip: 0.05, looks: 0.4 }, { topple: 0.9, toppleAside: -1 }];
 test("whatever is pinned to a duck or in its wing stays where it is on it, however it is squeezed or falls over", { timeout: 60_000 }, async () => {
-  const carried: { object: THREE.Object3D; player: Player; stage: Stage; on: "body" | "head" | 0 | 1 }[] = [];
+  /** `put` is where it was put on whoever has it. If it has left there in the same picture, it is on its way and nobody carries it. */
+  const carried: { object: THREE.Object3D; player: Player; stage: Stage; on: "body" | "head" | 0 | 1; put: THREE.Vector3 }[] = [];
   const { pin, hold, wear } = Stage.prototype;
   vi.spyOn(Stage.prototype, "pin").mockImplementation(function (this: Stage, object, player, ...rest) {
     pin.call(this, object, player, ...rest);
     const [aside, up, before] = rest[0] as At;
-    carried.push({ object, player, stage: this, on: up > 0.45 && Math.hypot(aside, before) < 0.3 ? "head" : "body" });
+    carried.push({ object, player, stage: this, on: up > 0.45 && Math.hypot(aside, before) < 0.3 ? "head" : "body", put: object.position.clone() });
   });
   vi.spyOn(Stage.prototype, "hold").mockImplementation(function (this: Stage, object, player, hand, ...rest) {
     hold.call(this, object, player, hand, ...rest);
-    carried.push({ object, player, stage: this, on: hand });
+    carried.push({ object, player, stage: this, on: hand, put: object.position.clone() });
   });
   vi.spyOn(Stage.prototype, "wear").mockImplementation(function (this: Stage, object, player, ...rest) {
     wear.call(this, object, player, ...rest);
-    carried.push({ object, player, stage: this, on: "head" });
+    carried.push({ object, player, stage: this, on: "head", put: object.position.clone() });
   });
   const slips = new Set<string>();
   let looked = 0;
@@ -57,7 +58,7 @@ test("whatever is pinned to a duck or in its wing stays where it is on it, howev
       sight.update(0);
       people.end();
       group.updateWorldMatrix(true, true);
-      return carried.map(({ object, player, stage, on }) => {
+      return carried.filter(({ object, put }) => object.position.distanceTo(put) < 1e-6).map(({ object, player, stage, on }) => {
         const i = drawnAt(scene, stage, player);
         const { size } = people.drawn[i]!;
         const at = object.parent ? object.getWorldPosition(new THREE.Vector3()) : object.position.clone().applyMatrix4(group.matrixWorld);
@@ -145,7 +146,7 @@ const AIR = { touching: 0.02, seconds: 1.2, of: 12, every: 0.4 };
 /** Metres over the floor: what goes on up there hangs from the roof. */
 const ROOF = 3;
 /** Scenes in files that others are at work on, in which something still hangs in the air, or comes to the floor only for a moment. Whatever is repaired has to go from here: the test says so. */
-const OWED = new Set(["genesis 1 right", "dao 1 right", "dao 7 right", "dao 2 left", "defi 8 left", "jpegs 2 right", "peg 3 right", "merge 1 right", "merge 2 right", "halt 1 right", "halt 2 left", "halt 7 left", "weekend 1 right", "weekend 5 right", "weekend 8 right", "head 5 right", "head 9 left", "merge 8 left"]);
+const OWED = new Set(["merge 8 left", "head 5 right"]);
 /** Two that stand as they stood the last time still touch, or still don't. */
 class Contacts {
   private readonly known = new Map<string, { stood: string; doTouch: boolean }>();

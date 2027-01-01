@@ -2,8 +2,9 @@ import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import { board, glassMaterial, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { coin } from "./coins.ts";
+import { lapAt, passes } from "./laps.ts";
 import { ball } from "./shapes.ts";
-import { comesRound, Sight, type SightHost, type Spot } from "./sight.ts";
+import { Sight, type SightHost, type Spot } from "./sight.ts";
 
 const EVERY = 5;
 const WHEEL = { y: 1.62, radius: 0.36 };
@@ -39,7 +40,7 @@ export class OneInOneOut extends Sight {
     this.group.add(glass);
   }
   protected pose(time: number): void {
-    const part = time % EVERY;
+    const { part } = lapAt(time, { every: EVERY, seed: this.seed });
     const down = smoothstep(0.5, 2, part) * (1 - smoothstep(3, 4.5, part));
     const heights = [HIGH - (HIGH - LOW) * down, LOW + (HIGH - LOW) * down] as const;
     this.wheel.rotation.z = (down * (HIGH - LOW)) / WHEEL.radius;
@@ -53,7 +54,7 @@ export class OneInOneOut extends Sight {
     }
   }
   protected override sounds(before: number, time: number): void {
-    if (comesRound(before, time, 2, EVERY)) this.host.services.audio.plate();
+    if (passes(before, time, 2, { every: EVERY, seed: this.seed })) this.host.services.audio.plate();
   }
 }
 function gallows(): Promise<THREE.Group> {

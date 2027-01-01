@@ -106,9 +106,9 @@ export class Kitchen implements Ending {
       const fits = 1 - (1 - dry) ** 2;
       lay(parts.patch, [0.47, 2.29 + (1 - fits) * 0.9, -0.34], { lean: -0.4 }, dry > 0 ? 1 : 0);
       lay(parts.bucket, [0.94, 0, 0.1]);
-      const drips = (time / DRIPS.every) % 1;
+      const drips = stage.lap(time, DRIPS.every).part / DRIPS.every;
       const falls = Math.max(0, (drips - DRIPS.gathers) / (1 - DRIPS.gathers));
-      lay(parts.drop, [0.94, DRIPS.from - falls ** 2 * DRIPS.down, 0.1], {}, dry < 0.5 ? smoothstep(-0.2, DRIPS.gathers, drips) : 0);
+      lay(parts.drop, [0.94, DRIPS.from - falls ** 2 * DRIPS.down, 0.1], {}, dry < 0.5 ? smoothstep(0, DRIPS.gathers, drips) * (1 - smoothstep(0.95, 1, drips)) : 0);
       lay(parts.stool, [-0.36, 0, -0.18]);
       const lucia: Person = { x: -0.36, y: 0.3, z: -0.18, size: 1.5, color: COLOR.lucia, tilt: 0.06 * comes * (1 - glad), nods: 0.26 * comes * (1 - glad), lean: glad * Math.sin(time * 3) * 0.04, looks: -0.35 * warm * (1 - dry) + 0.5 * visit, arms: [{ fore: 0.9, out: -0.1 }, { fore: 0.9, out: -0.1 }] };
       stage.person(lucia);

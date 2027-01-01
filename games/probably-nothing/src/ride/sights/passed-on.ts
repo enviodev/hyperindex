@@ -4,14 +4,14 @@ import { board, glassMaterial, Label, put, turned, Workbench } from "../../world
 import type { Arm } from "../rooms/people.ts";
 import { type Glow, glowing, scrapGlows, shine } from "./glow.ts";
 import { snowOnAHead } from "./halt-shop.ts";
-import { type At, DUCKS, lay, onPinned, type Player, scene } from "./scene.ts";
+import { passes } from "./laps.ts";
+import { type At, between, DUCKS, lay, onPinned, type Player, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { comesRound, Sight, type SightHost, type Spot } from "./sight.ts";
+import { lasts, Sight, type SightHost, type Spot } from "./sight.ts";
 import { HOUSE, yellowDoor } from "./yellow-door.ts";
 
 // The winter of 2019: a little money that strangers passed on to strangers. Here it is a flame in a jam jar.
 
-const between = (from: At, to: At, share: number, hop = 0): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
 
 interface Flame {
   jar: THREE.Group;
@@ -54,12 +54,12 @@ export const firstFlame = scene({
   pose: (stage, { snow, onOne, onOther, jar, outer }, time) => {
     const { side } = stage;
     lay(snow, [0, 0, 0]);
-    const part = time % GIVES;
-    const over = smoothstep(1, 1.9, part), warm = smoothstep(2, 2.6, part), again = smoothstep(GIVES - 0.4, GIVES, part);
+    const { part } = stage.lap(time, GIVES);
+    const over = smoothstep(1, 1.9, part), warms = smoothstep(2, 2.6, part), warm = lasts(part, 2, 2.6, GIVES), again = smoothstep(GIVES - 1.4, GIVES - 1, part);
     const [aside, up, before] = CARRIED.wings;
     const holds = (reaches: number): readonly [Arm, Arm] => [{ fore: 1.1, out: -0.15, to: [-aside, up, before], reaches }, { fore: 1.1, out: -0.15, to: [aside, up, before], reaches }];
-    const giver: Player = { x: -side * 0.52, z: 0.2, size: 1.35, turn: side * 1.15, tilt: 0.08 * over * (1 - warm), nods: 0.12, color: DUCKS.hodler, arms: holds(smoothstep(0, 0.3, part) * (1 - smoothstep(1.2, 1.5, part))) };
-    const taker: Player = { x: side * 0.56, z: 0.24, size: 1.2, turn: -side * 1.15, nods: 0.05 + warm * 0.2, y: Math.abs(Math.sin(warm * Math.PI)) * 0.05, color: DUCKS.newcomer, arms: holds(smoothstep(1.4, 1.8, part) * (1 - again)) };
+    const giver: Player = { x: -side * 0.55, z: 0.17, size: 1.35, turn: side * 1.15, tilt: 0.08 * over * (1 - warms), nods: 0.12, color: DUCKS.hodler, arms: holds(smoothstep(0.1, 0.4, part) * (1 - smoothstep(1.2, 1.5, part))) };
+    const taker: Player = { x: side * 0.58, z: 0.21, size: 1.2, turn: -side * 1.15, nods: 0.05 + warm * 0.2, y: Math.abs(Math.sin(warms * Math.PI)) * 0.05, color: DUCKS.newcomer, arms: holds(smoothstep(1.4, 1.8, part) * (1 - again)) };
     for (const [person, cap] of [[giver, onOne], [taker, onOther]] as const) {
       stage.person(person);
       stage.wear(cap, person, { tilt: 0.1 });
@@ -68,11 +68,13 @@ export const firstFlame = scene({
     stage.pin(from, giver, CARRIED.at);
     // Smaller than the other, so for them it is a larger jar.
     stage.pin(to, taker, [0, CARRIED.at[1], CARRIED.at[2] + 0.04]);
-    lay(jar, between(from.position.toArray(), to.position.toArray(), over, 0.1), {}, 1.05 * (1 - again) * smoothstep(0, 0.3, part));
+    lay(jar, between(from.position.toArray(), to.position.toArray(), over, 0.1), {}, 1.05);
+    if (part < 1) stage.fromBehind(jar, giver, clamp(part / 0.9, 0, 1));
+    else stage.fromBehind(jar, taker, 1 - clamp((part - GIVES + 1) / 0.9, 0, 1));
     flicker({ jar, outer }, time);
   },
-  sounds: (audio, before, time) => {
-    if (comesRound(before, time, 1.9, GIVES)) audio.pop(0.7, 0.3);
+  sounds: (audio, before, time, seed) => {
+    if (passes(before, time, 1.9, { every: GIVES, seed })) audio.pop(0.7, 0.3);
   },
 });
 
@@ -174,7 +176,7 @@ export const soupAtLast = scene({
     lay(stew, [potX, 0, 0.36], {}, 0.86);
     lay(jar, [potX, 0, 0.36], {}, 0.9);
     flicker({ jar, outer }, time);
-    const part = time % LADLES;
+    const { part } = stage.lap(time, LADLES);
     const lifts = smoothstep(0.5, 1.1, part) * (1 - smoothstep(2.6, 3.2, part)), over = smoothstep(1.1, 1.8, part) * (1 - smoothstep(2.4, 3, part));
     const scoops = new THREE.Vector3(...between([potX + side * Math.sin(time * 3) * 0.08 * (1 - lifts), 0.66 + lifts * 0.26, 0.38], [-side * 0.12, 0.7, 0.76], over, 0.08));
     const cook: Player = { x: side * 0.76, z: 0.02, size: 1.36, turn: -side * 0.8, tilt: 0.06, looks: -side * 0.1, nods: 0.18, color: DUCKS.newcomer, arms: side > 0 ? [STIRS, { to: ON_THE_LADLE(1) }] : [{ to: ON_THE_LADLE(-1) }, STIRS] };
