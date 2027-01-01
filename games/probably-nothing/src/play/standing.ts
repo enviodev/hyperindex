@@ -141,7 +141,7 @@ interface Part {
 export class SolidScene {
   readonly group: THREE.Object3D;
   private made: readonly Part[] | null = null;
-  private reading: Generator<undefined, void> | null = null;
+  private reading: Generator<number, void> | null = null;
   constructor(group: THREE.Object3D) {
     this.group = group;
   }
@@ -156,7 +156,7 @@ export class SolidScene {
     return (this.made ??= partsOf(this.group));
   }
 }
-function* readingOfAll(group: THREE.Object3D): Generator<undefined, void> {
+function* readingOfAll(group: THREE.Object3D): Generator<number, void> {
   for (const { geometry } of meshesIn(group)) yield* readingOf(geometry);
 }
 const isStandard = (material: THREE.Material | THREE.Material[]): boolean => !Array.isArray(material) && material instanceof THREE.MeshStandardMaterial;

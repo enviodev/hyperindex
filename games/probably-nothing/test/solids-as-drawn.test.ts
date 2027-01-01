@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { MeshBVH } from "three-mesh-bvh";
 import { expect, test } from "vitest";
-import { type SolidPiece, solidsOf } from "../src/play/solids-of.ts";
+import { A_TURN, readingOf, type SolidPiece, solidsOf } from "../src/play/solids-of.ts";
 import { isSeen, meshesIn } from "../src/play/standing.ts";
 import { eachScene } from "./every-scene.ts";
 import { nameOf } from "./scenes-at-moments.ts";
@@ -92,4 +92,23 @@ test("what a toy bounces off is what is drawn: of each thing in each scene, no m
     }
   });
   expect({ areMany: many > 150, wrong, hollow: [...hollow].sort() }).toEqual({ areMany: true, wrong: [], hollow: Object.keys(HOLLOW).sort() });
+});
+
+test("no scene is looked at for longer in one go than a picture has to spare, and all of it is counted", async () => {
+  const wrong = new Set<string>();
+  let corners = 0, looked = 0, longest = 0;
+  const read = new Set<THREE.BufferGeometry>();
+  await eachScene(({ sight: { group } }) => {
+    for (const { geometry, name, parent } of meshesIn(group)) {
+      if (read.has(geometry)) continue;
+      read.add(geometry);
+      corners += geometry.index?.count ?? geometry.getAttribute("position").count;
+      for (const turn of readingOf(geometry.clone())) {
+        looked += turn;
+        longest = Math.max(longest, turn);
+        if (!(turn <= A_TURN * 2)) wrong.add(`${name || parent?.name}: ${turn}`);
+      }
+    }
+  });
+  expect({ wrong: [...wrong], isCounted: looked > corners, isCut: longest >= A_TURN }).toEqual({ wrong: [], isCounted: true, isCut: true });
 });
