@@ -2,9 +2,9 @@ import * as THREE from "three";
 import { expect, test } from "vitest";
 import type { Hands } from "../../src/play/hands.ts";
 import type { NextBox } from "../../src/play/machines/next-box.ts";
-import { DEN_BEATS } from "../../src/ride/good-ending/den-beats.ts";
+import { type BeatId, DEN_BEATS } from "../../src/ride/good-ending/den-beats.ts";
 import { line } from "../../src/world/line.ts";
-import { type Watched, watchDen, wrongIn } from "./den.ts";
+import { saidAfterLeaving, type Watched, watchDen, wrongIn } from "./den.ts";
 import { openWorld, PICTURE, SCREENS } from "./world.ts";
 
 const opening = openWorld();
@@ -99,4 +99,8 @@ test.each(["computer", "phone"] as const)("whoever comes back sees what they sai
   const leansBack = ride.camera.fov > 45;
   ride.dispose();
   expect({ isRead: best >= 12, leansBack, isOver }).toEqual({ isRead: true, leansBack: true, isOver: true });
+});
+
+test.each(Object.keys(DEN_BEATS) as BeatId[])("whoever leaves the den in the beat %s hears no more of it in their room", async (beat) => {
+  expect(await saidAfterLeaving(await opening, beat)).toEqual([]);
 });

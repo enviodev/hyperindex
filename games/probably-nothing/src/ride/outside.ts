@@ -26,8 +26,8 @@ import { TurningView } from "./good-ending/turning-view.ts";
 import { ASKS_AT, lastStep } from "./good-ending/visit-film.ts";
 import { Machine } from "./machine.ts";
 import type { Ride } from "./ride.ts";
+import { Waits } from "./waits.ts";
 
-const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
 /** Seconds that somebody is left alone with what there is to do before they are told how. */
 const LEAVES_ALONE = 3.5;
 /** Seconds of quiet from what somebody was told before they had put something in to what came of it. */
@@ -99,7 +99,6 @@ interface Made {
   stands: THREE.Group;
   board: THREE.Group;
   row: NextBoxParts;
-  asked: AskedAndAnswered;
   giant: GiantVisit;
   troupe: Troupe;
 }
@@ -107,10 +106,12 @@ interface Made {
 export class Outside implements Ending {
   readonly stopShort = STOPS_AT;
   private readonly lamp = new THREE.PointLight("#ffd9a0", 0, 26, 1.35);
+  private readonly waits = new Waits();
   private isShadowDue = false;
   private hasShadows = false;
   private readonly glow = new THREE.HemisphereLight("#ffdfb8", "#c98a5c", 0);
   private readonly made: Made;
+  private readonly asked = new AskedAndAnswered(this.waits);
   private readonly machine = new Machine();
   private nextBox: NextBox | null = null;
   private people: DenPeople | null = null;
@@ -146,7 +147,7 @@ export class Outside implements Ending {
     const [room, track, front, stands, face, row, giant, troupe] = await Promise.all([
       den(), placePart("track"), Outside.front(), Outside.stands(), Outside.board(), NextBox.make(), GiantVisit.load(), DenPeople.load(),
     ]);
-    return new Outside({ room, track, front, stands, board: face, row, asked: new AskedAndAnswered(), giant, troupe }, cells, material);
+    return new Outside({ room, track, front, stands, board: face, row, giant, troupe }, cells, material);
   }
   /** What the railway comes out of. It says what it is. */
   private static async front(): Promise<THREE.Group> {
@@ -247,7 +248,7 @@ export class Outside implements Ending {
     for (const grip of this.nextBox.grips) ride.hands.add(grip);
     this.people = new DenPeople(troupe, { mouth, isPlain: gfx.quality === "low", isStill: () => gfx.reducedMotion, helped: save.data.helps });
     scene.add(this.people.group);
-    this.made.asked.onAnswer = () => {
+    this.asked.onAnswer = () => {
       this.people!.greet();
       this.brightGoal = 1;
     };
@@ -284,7 +285,7 @@ export class Outside implements Ending {
 
   update(ride: Ride, dt: number): void {
     const { audio } = ride.services;
-    const { room, front, asked, giant } = this.made;
+    const { made: { room, front, giant }, asked } = this;
     const after = ride.tunnel.endZ - ride.z;
     const inside = smoothstep(-26, 3, after);
     for (const object of [room.group, front]) object.visible = after > -60;
@@ -409,7 +410,7 @@ export class Outside implements Ending {
   async arrive(ride: Ride): Promise<void> {
     const { talk, save } = ride.services;
     const { giant } = this.made;
-    while (talk.busy) await wait(0.2);
+    while (talk.busy) await this.waits.wait(0.2);
     this.isHere = true;
     ride.hands.reach = ARM;
     if (ride.hasBeenOutside) return this.comeBack(ride);
@@ -440,8 +441,8 @@ export class Outside implements Ending {
   }
   /** What begins by itself, and nothing else in the den does: each is done when it is over. */
   private readonly begins: Record<Beginning, (ride: Ride) => Promise<void> | void> = {
-    whistle: (ride) => this.made.asked.ask(ride),
-    lamps: (ride) => this.made.asked.answer(ride),
+    whistle: (ride) => this.asked.ask(ride),
+    lamps: (ride) => this.asked.answer(ride),
     offer: (ride) => this.offer(ride),
     so: ({ services: { talk } }) => talk.say([["gm9", PAGES.morning!.so]], { after: THINKS }),
     film: (ride) => this.visit(ride),
@@ -476,7 +477,7 @@ export class Outside implements Ending {
     return this.untilSaid(ride, line);
   }
   private async untilSaid({ services: { talk } }: Ride, line: Line): Promise<void> {
-    while (talk.busy && talk.line !== line) await wait(0.05);
+    while (talk.busy && talk.line !== line) await this.waits.wait(0.05);
   }
   /** Until they have hung one of the two labels on their box, or have left everything alone for so long. */
   private async waitForVerdict({ hands, services: { input } }: Ride, seconds: number): Promise<void> {
@@ -485,7 +486,7 @@ export class Outside implements Ending {
     hands.breathing = nextBox!.labels;
     let was = { touches: hands.touches, x: input.finger.x, y: input.finger.y };
     for (let [quiet, all] = [0, 0]; nextBox!.said === null && quiet < seconds && all < VERDICT_WAITS.most; quiet += 0.1, all += 0.1) {
-      await wait(0.1);
+      await this.waits.wait(0.1);
       const now = { touches: hands.touches, x: input.finger.x, y: input.finger.y };
       if (hands.held || now.touches !== was.touches || Math.hypot(now.x - was.x, now.y - was.y) > 0.02) quiet = 0;
       was = now;
@@ -501,14 +502,14 @@ export class Outside implements Ending {
     const { looksAt, waits, holds, rests } = DEN_BEATS[id];
     if (looksAt !== DEN_BEATS[this.beat].looksAt) this.turnTo(ride, looksAt);
     this.beat = id;
-    if (waits) await wait(waits);
+    if (waits) await this.waits.wait(waits);
     for (const thing of things) {
       if (id !== "giant" && this.isToldEnough) return;
       await this.begins[thing](ride);
     }
     // Where nothing begins there is nothing to read, and nobody to wait for.
-    if (typeof holds === "number") await (things.length > 0 ? this.quiet(ride, seconds ?? holds) : wait(holds));
-    if (rests && !this.isToldEnough) await wait(rests);
+    if (typeof holds === "number") await (things.length > 0 ? this.quiet(ride, seconds ?? holds) : this.waits.wait(holds));
+    if (rests && !this.isToldEnough) await this.waits.wait(rests);
   }
   /** What was asked, who answers, and a box that is still empty. */
   private async tell(ride: Ride): Promise<void> {
@@ -534,7 +535,7 @@ export class Outside implements Ending {
     void talk.say([["gm9", why]]);
     void talk.say([["gm9", words.what]], { givesWay: true, after: LEAVES_ALONE });
     for (let waited = 0; !nextBox!.isFilled; waited += 0.1) {
-      await wait(0.1);
+      await this.waits.wait(0.1);
       if (this.isToldEnough) return;
       if (waited < PATIENCE || hands.held) continue;
       waited = 0;
@@ -581,7 +582,7 @@ export class Outside implements Ending {
   /** For so long, and for as long as somebody reads. */
   private async quiet({ hands, services: { talk } }: Ride, seconds: number): Promise<void> {
     for (let waited = 0; waited < seconds; waited += 0.1) {
-      await wait(0.1);
+      await this.waits.wait(0.1);
       if (hands.leaningTo || talk.busy) waited = Math.min(waited, seconds - 2);
     }
   }
@@ -597,11 +598,11 @@ export class Outside implements Ending {
     this.isOpen = true;
     this.open(ride);
     this.isBoardWanted = this.areCardsWanted = true;
-    ride.onWhistle = () => void setTimeout(() => audio.giantStep(0.15), 1600);
+    ride.onWhistle = () => void this.waits.wait(1.6).then(() => audio.giantStep(0.15));
     const gone = new Promise<void>((done) => (ride.onLever = done));
     this.beat = "said";
     this.turnTo(ride, "box");
-    void wait(QUIET.ownBox).then(() => {
+    void this.waits.wait(QUIET.ownBox).then(() => {
       this.beat = "arrives";
       this.view.lookAt(ride, null);
     });
@@ -609,6 +610,7 @@ export class Outside implements Ending {
     ride.onLever = ride.onWhistle = null;
   }
   dispose(): void {
+    this.waits.leave();
     this.lamp.dispose();
     this.nextBox?.dispose();
     this.people?.dispose();

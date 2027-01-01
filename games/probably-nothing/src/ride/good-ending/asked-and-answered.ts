@@ -2,8 +2,8 @@ import * as THREE from "three";
 import { approach } from "../../engine/math.ts";
 import { MORNING } from "../../story/script.ts";
 import type { Ride } from "../ride.ts";
+import type { Waits } from "../waits.ts";
 
-const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
 /** Seconds until somebody says whom it is asking, and until GM-9 has it pulled. */
 const PATIENCE = { hint: 7, helps: 14 } as const;
 /** Seconds between two friends who answer, after the first has. */
@@ -16,12 +16,17 @@ const GLOWS = { most: 1.6, breath: 2.6 } as const;
 
 /** What the whole railway was built to ask, and it is asked only once. */
 export class AskedAndAnswered {
+  private readonly waits: Waits;
   private isAsking = false;
   private glow = 0;
   private time = 0;
 
   /** Told when somebody has pulled the whistle. */
   onAnswer: () => void = () => {};
+
+  constructor(waits: Waits) {
+    this.waits = waits;
+  }
 
   /** Done when the whistle has been pulled. */
   async ask(ride: Ride): Promise<void> {
@@ -37,10 +42,10 @@ export class AskedAndAnswered {
       done();
     }));
     void (async () => {
-      await Promise.race([pulled, wait(PATIENCE.hint)]);
+      await Promise.race([pulled, this.waits.wait(PATIENCE.hint)]);
       if (isPulled) return;
       void talk.say(MORNING.whistle);
-      await Promise.race([pulled, wait(PATIENCE.helps - PATIENCE.hint)]);
+      await Promise.race([pulled, this.waits.wait(PATIENCE.helps - PATIENCE.hint)]);
       if (isPulled) return;
       await talk.say(MORNING.pullsIt);
       if (isPulled) return;
@@ -57,11 +62,11 @@ export class AskedAndAnswered {
   }
   /** Done when the last of the friends has a lamp. */
   async answer({ slip, services: { audio } }: Ride): Promise<void> {
-    await wait(ANSWERS.first);
+    await this.waits.wait(ANSWERS.first);
     for (const [i, sound] of SOUNDS.entries()) {
       sound(audio);
       if (i === SOUNDS.length - 2) audio.toot(0.7, 1);
-      await wait(ANSWERS.apart);
+      await this.waits.wait(ANSWERS.apart);
     }
     slip.takeOff(true);
   }

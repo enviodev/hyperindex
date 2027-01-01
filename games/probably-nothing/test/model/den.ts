@@ -10,7 +10,7 @@ import { PAGES } from "../../src/story/pages.ts";
 import { line } from "../../src/world/line.ts";
 import { keysOf, pointerOf, tapKey } from "./hands-of.ts";
 import { passengerOf } from "./play.ts";
-import { SCREENS, type World } from "./world.ts";
+import { PICTURE, SCREENS, type World } from "./world.ts";
 
 // The end of the game from the wagon that stands to the last word, looked at 60 times a second.
 
@@ -25,6 +25,10 @@ const SLIP_IN_PICTURE = 1.1;
 /** Seconds in which the view can turn from one thing to the next, and the halves of the picture that the next is in after that. */
 const TURNS_FOR = 3.4;
 const IN_PICTURE = 0.86;
+
+/** Seconds into a beat after which somebody leaves, and for which they listen in their room, a piece at a time. GM-9 helps at the box after 25. */
+const LEAVES_AFTER = 1;
+const [LISTENS_FOR, LISTENS_EVERY] = [30, 0.1];
 
 export interface Watched {
   /** Seconds from one look to the next. */
@@ -188,4 +192,32 @@ export function wrongIn({ began, beats, unseen, longestStill }: Den): string[] {
   for (const [beat, seconds] of Object.entries(unseen)) wrong.push(`the subject of "${beat}" was out of the picture for ${seconds.toFixed(1)} s`);
   if (longestStill > 10) wrong.push(`nothing moved for ${longestStill.toFixed(1)} s`);
   return wrong;
+}
+
+/** All that is said in a room to somebody who has left the den in the middle of one of its beats. */
+export async function saidAfterLeaving(world: World, beat: BeatId): Promise<string[]> {
+  world.startAgain({ size: SCREENS.computer, save: { cards: [CARDS[0]!.id], completed: ["genesis"], keepsakes: ["genesis"], helps: "jar" } });
+  const ride = await world.ride("morning");
+  ride.skipTo(FROM);
+  const hand = pointerOf(world), passenger = passengerOf(world, hand), ending = ride.ending as unknown as EndingSeen;
+  let isThereFor = 0;
+  for (let s = 0; isThereFor < LEAVES_AFTER; s += PICTURE) {
+    if (s > 300) throw new Error(`The den never came to "${beat}".`);
+    await world.step(ride, PICTURE);
+    const isThere = ending.isHere && ending.beat === beat;
+    // It was a short one.
+    if (isThereFor > 0 && !isThere) break;
+    isThereFor += isThere ? PICTURE : 0;
+    if (ending.beat === "verdict" && beat === "said") sayIt(PICTURE, ride, ending, "nothing", hand, false);
+    else if (ending.beat !== "verdict" && !isThere) passenger(ride, PICTURE);
+    else hand.rest();
+  }
+  const before = world.spoken.length, { talk } = world.services;
+  talk.hush();
+  ride.dispose();
+  for (let s = 0; s < LISTENS_FOR; s += LISTENS_EVERY) {
+    await world.pass(LISTENS_EVERY);
+    talk.update(LISTENS_EVERY);
+  }
+  return world.spoken.slice(before).map(({ line: [, text] }) => `left in "${beat}": ${text}`);
 }

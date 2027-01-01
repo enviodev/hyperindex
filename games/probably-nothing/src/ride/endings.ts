@@ -16,6 +16,7 @@ import { Label, PAINT } from "../world/workshop.ts";
 import type { Ride } from "./ride.ts";
 import { Outside } from "./outside.ts";
 import { LastLight, Spot } from "./spot.ts";
+import { Waits } from "./waits.ts";
 
 /** What is at the end of the line. */
 export interface Ending {
@@ -35,15 +36,6 @@ export interface Ending {
 /** Seconds that the curtain takes to close after a ride. Whoever has the last word may still finish it meanwhile. */
 export const CURTAIN_SECONDS = 1.1;
 
-export const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
-/** The waits of an ending that somebody may leave before it is over. From then on none of them ends: nothing more is said about a place in the room. */
-export class Waits {
-  private isLeft = false;
-  readonly wait = (seconds: number) => new Promise<void>((done) => setTimeout(() => this.isLeft || done(), seconds * 1000));
-  leave(): void {
-    this.isLeft = true;
-  }
-}
 export const solid = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = mesh.receiveShadow = true;
@@ -89,6 +81,7 @@ function woodenStop(z: number, planks: THREE.Material): THREE.Object3D[] {
 /** A wooden stop before a cardboard wall with a drawing on it. */
 class BufferStop implements Ending {
   readonly stopShort = 5.2;
+  private readonly waits = new Waits();
   private readonly materials: Materials;
   constructor(materials: Materials) {
     this.materials = materials;
@@ -102,9 +95,12 @@ class BufferStop implements Ending {
   update(): void {}
   async arrive({ services: { talk } }: Ride): Promise<void> {
     // Long enough to see the drawing.
-    await wait(0.8);
-    while (talk.busy) await wait(0.2);
-    await wait(0.4);
+    await this.waits.wait(0.8);
+    while (talk.busy) await this.waits.wait(0.2);
+    await this.waits.wait(0.4);
+  }
+  dispose(): void {
+    this.waits.leave();
   }
 }
 

@@ -134,3 +134,7 @@ test("whoever goes home before an ending is over hears no more of it there, and 
   for (const [look, after] of [["letters", 1], ["letters", 3], ["head", 3], ["locks", 0.5], ["locks", 3], ["locks", 12], ["kitchen", 1], ["kitchen", 2.5], ["kitchen", 4], ["kitchen with an empty envelope", 3]] as const) left.push(await leaves(look, after));
   expect(left.filter(({ saidLater, waiting }) => saidLater.length > 0 || waiting > 0)).toEqual([]);
 });
+test("whatever waits on a ride or in a tale does it in `Waits`, which ends with the place", () => {
+  const byThemselves = ["ride", "envelope"].flatMap((folder) => (readdirSync(new URL(`../src/${folder}`, import.meta.url), { recursive: true }) as string[]).filter((file) => file.endsWith(".ts") && readFileSync(new URL(`../src/${folder}/${file}`, import.meta.url), "utf8").includes("setTimeout")).map((file) => `${folder}/${file}`));
+  expect(byThemselves).toEqual(["ride/waits.ts"]);
+});
