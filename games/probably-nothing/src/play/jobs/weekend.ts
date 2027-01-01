@@ -15,7 +15,7 @@ class LeaningDollar extends TrayJob<RolyPoly> {
       isDone: () => this.machine.stoodUp > i,
       act: () => (this.machine.grips[0]!.enabled ? { do: "pull", grip: this.machine.grips[0]! } : { do: "wait" }),
     })),
-    { id: "see", hint: null, isDone: () => this.isDone, act: () => ({ do: "wait" }) },
+    { id: "see", isDone: () => this.isDone, act: () => ({ do: "wait" }) },
   ];
 
   constructor() {

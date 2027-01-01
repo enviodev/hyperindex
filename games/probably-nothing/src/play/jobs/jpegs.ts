@@ -7,7 +7,7 @@ import { TrayJob } from "./tray-job.ts";
 class StampTheDuck extends TrayJob<PictureStamp> {
   readonly steps: Step[] = [
     ...[1, 2, 3].map((count): Step => ({ id: `stamp-${count}`, tick: String(count), isDone: () => this.machine.goes >= count, act: () => this.machine.next ?? { do: "wait" } })),
-    { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
+    { id: "see", isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
   constructor() {
     super({ id: "jpegs-stamp", page: "jpegs", hall: 5, trayWords: "please do touch" });

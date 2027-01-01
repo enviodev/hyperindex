@@ -11,7 +11,7 @@ const ID = "head-jack";
 class Crank extends TrayJob<JackInTheBox> {
   readonly steps: Step[] = [
     { id: "crank", tick: "1", isDone: () => this.machine.isWound, act: () => this.machine.next ?? { do: "wait" } },
-    { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
+    { id: "see", isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
 
   constructor() {

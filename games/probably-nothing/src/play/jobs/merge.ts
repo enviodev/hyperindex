@@ -15,7 +15,7 @@ export const isBatteryOn = ({ current }: Pick<Quests, "current">): boolean => cu
 class TwoHalves extends TrayJob<LampThatStaysOn> {
   readonly steps: Step[] = [
     { id: "push", tick: "1", hint: JOB_LINES[ID].said, isDone: () => this.machine.since !== null, act: () => this.machine.next ?? { do: "wait" } },
-    { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
+    { id: "see", isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
   constructor() {
     super({ id: ID, page: "merge", hall: HALL, trayWords: "please don't feed the hamsters", intoHall: 7.9 });

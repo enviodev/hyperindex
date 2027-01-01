@@ -18,8 +18,8 @@ export type Act =
   | { do: "wait" };
 export interface Step {
   id: string;
-  /** Said to somebody who is stuck, in place of what the slip says. Null: nothing is. */
-  hint?: Line | null;
+  /** Said to somebody who is stuck, in other words than the slip's: those they have heard. */
+  hint?: Line;
   /** What stands in its box on the slip. A step without one, such as watching what comes of it, has no box. */
   tick?: string;
   isDone(): boolean;
@@ -68,15 +68,17 @@ interface Remembers {
   write(): void;
 }
 
-// Seconds that nobody has touched anything.
-const WIGGLE_AT = 12;
-const HINT_AT = 22;
-const HELP_AT = 30;
+// Seconds that nobody has touched anything, from when they are told what there is to do. That takes about five.
+const WIGGLE_AT = 5;
+const HINT_AT = 11;
+const HELP_AT = 16;
+/** From one time that the thing stirs to the next. */
+const WIGGLE_EVERY = 2.5;
 const HELP_EVERY = 2;
 /** Whoever touches everything but the right thing is as stuck as somebody who touches nothing, only a little later. */
 const LOOKS_ROUND = 15;
 /** And so is whoever takes hold of the right thing and lets go, again and again. They have moved something each time, so they get longer. */
-const TRIES = 30;
+const TRIES = 44;
 /** A slip waits this long for a remark that is still being made. For the story it waits until that has sunk in. */
 const PATIENCE = 1.5;
 /** Seconds of quiet before whatever is said about the work, unless it answers what the player has done so many seconds ago at most. */
@@ -332,13 +334,13 @@ export class Quests {
     if (help === "nothing" || hands.held) return;
     this.wiggleIn -= dt;
     if (this.wiggleIn <= 0 && "grip" in act && !hands.isHelping) {
-      this.wiggleIn = 3;
-      hands.wiggle(act.grip);
+      this.wiggleIn = WIGGLE_EVERY;
+      hands.stir(act.grip);
+      if (act.do === "carry") hands.showPlace(act, SHOWS_PLACE);
     }
     if (help === "hint" && !this.hinted) {
       this.hinted = true;
-      const hint = step.hint === undefined && act.do !== "wait" ? instruction(job) : step.hint;
-      if (hint) void talk.say([hint], { givesWay: true, after: REST_SECONDS, mustBeHeard: !this.isUnderstood(job.id) });
+      if (step.hint) void talk.say([step.hint], { givesWay: true, after: REST_SECONDS, mustBeHeard: !this.isUnderstood(job.id) });
     }
     if (help !== "help" || act.do === "wait" || act.do === "choose") return;
     if (act.do === "shine") return hands.shineAt(act.at, dt);

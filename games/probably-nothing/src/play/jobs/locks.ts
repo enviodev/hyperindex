@@ -96,7 +96,7 @@ class Whistle implements Job {
       isDone: () => this.calls >= call,
       act: () => (this.canCall ? { do: "pull", grip: this.whistle } : { do: "wait" }),
     })),
-    { id: "see", hint: null, isDone: () => (this.since[CALLS] ?? 0) > LIFT.over, act: () => ({ do: "wait" }) },
+    { id: "see", isDone: () => (this.since[CALLS] ?? 0) > LIFT.over, act: () => ({ do: "wait" }) },
   ];
   private ride!: Ride;
   private whistle!: Grip;

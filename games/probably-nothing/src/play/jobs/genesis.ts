@@ -10,7 +10,7 @@ const GLOW = 0.9;
 class IntelligenceTest extends TrayJob<ShapeSorter> {
   readonly steps: Step[] = [
     { id: "square", tick: "1", isDone: () => this.machine.isIn, act: () => this.machine.next ?? { do: "wait" } },
-    { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
+    { id: "see", isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
   constructor() {
     super({ id: "genesis-blocks", page: "genesis", hall: 5, trayWords: "do not lick the blocks" });

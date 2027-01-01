@@ -7,7 +7,7 @@ import { TrayJob } from "./tray-job.ts";
 class Letters extends TrayJob<BeadMaze> {
   readonly steps: Step[] = [
     { id: "letter", tick: "1", isDone: () => this.machine.isDelivered, act: () => this.machine.next ?? { do: "wait" } },
-    { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
+    { id: "see", isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
 
   constructor() {

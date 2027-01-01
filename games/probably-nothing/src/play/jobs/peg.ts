@@ -27,7 +27,7 @@ class BigCoin extends TrayJob<KnobPuzzle> {
   readonly isQuiet = true;
   readonly steps: Step[] = [
     { id: "lift", isDone: () => this.machine.isLifted, act: () => this.machine.next ?? { do: "wait" } },
-    { id: "see", hint: null, isDone: () => this.isSaid, act: () => ({ do: "wait" }) },
+    { id: "see", isDone: () => this.isSaid, act: () => ({ do: "wait" }) },
   ];
   private isSaying = false;
   private isSaid = false;

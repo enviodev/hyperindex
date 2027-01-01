@@ -140,6 +140,8 @@ const LOOKS_AWAY = 0.5;
 const DIP = 0.014;
 const DIP_SECONDS = 0.14;
 const WIGGLE_SECONDS = 0.9;
+/** Radians to each side. */
+const WIGGLES = 0.2;
 /** Metres something on elastic comes away from its shelf, however hard anybody pulls. */
 const STRETCH = 1.1;
 /** The arm gives up when the pull is this many metres longer. */
@@ -1025,7 +1027,7 @@ export class Hands {
       state.dipped = DIP * Math.min(1, (state.dipLeft / DIP_SECONDS) * 2);
       object.position.y -= state.dipped;
     }
-    const wiggle = isStill() ? 0 : Math.sin(this.time * 26) * 0.13 * Math.min(1, state.wiggleLeft / 0.4);
+    const wiggle = isStill() ? 0 : Math.sin(this.time * 26) * WIGGLES * Math.min(1, state.wiggleLeft / 0.4);
     if (this.held === grip && grip.verb === "carry") {
       const still = new THREE.Euler(clamp(this.velocity.z * 0.06, -0.25, 0.25), 0, clamp(-this.velocity.x * 0.06, -0.25, 0.25) + wiggle);
       state.tilt.setFromEuler(still);

@@ -11,7 +11,7 @@ const { hall: HALL, line: GM9_SEES_IT } = ENVELOPES.kitties!;
 class Envelope extends TrayJob<Scales> {
   readonly steps: Step[] = [
     ...[2, 3].map((bid): Step => ({ id: `bid-${bid}`, tick: String(bid - 1), isDone: () => this.machine.bid >= bid, act: () => this.machine.next ?? { do: "wait" } })),
-    { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
+    { id: "see", isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
 
   constructor() {

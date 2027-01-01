@@ -88,7 +88,7 @@ const TRAY_WORDS: Record<StopId, string> = { cats: "one envelope each, please", 
 export class ChooseBooth extends OnTray<Booths> {
   readonly steps: Step[] = [
     { id: "choose", isDone: () => this.machine.chosen !== null, act: () => (this.machine.choices.length > 0 ? { do: "choose", among: this.machine.choices } : { do: "wait" }) },
-    { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
+    { id: "see", isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
   private readonly travels: Travels;
   private readonly stop: StopId;

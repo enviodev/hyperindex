@@ -12,7 +12,7 @@ class OneBall extends TrayJob<MarbleTower> {
       // Nobody has anything to do until it has written that down.
       ...(count === 3 && { begin: () => void this.ride.quests.tell(JOB_LINES["dao-bell"].said, { givesWay: true }) }),
     })),
-    { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }), showsAt: () => this.machine.sum },
+    { id: "see", isDone: () => this.machine.isOver, act: () => ({ do: "wait" }), showsAt: () => this.machine.sum },
   ];
   constructor() {
     super({ id: "dao-bell", page: "dao", hall: 4, intoHall: 7.65, trayWords: "it only does what it says" });

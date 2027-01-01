@@ -12,7 +12,7 @@ class DucksString extends TrayJob<PullAlongDuck> {
   readonly steps: Step[] = [
     { id: "string", isDone: () => this.machine.isPulled, act: () => (this.machine.grips[0]!.enabled ? { do: "pull", grip: this.machine.grips[0]! } : { do: "wait" }) },
     // Nobody is asked to pull a string that has come to its end.
-    { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }), begin: () => this.ride.slip.takeOff(false) },
+    { id: "see", isDone: () => this.machine.isOver, act: () => ({ do: "wait" }), begin: () => this.ride.slip.takeOff(false) },
   ];
 
   constructor() {

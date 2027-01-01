@@ -114,7 +114,7 @@ test("a thing let go near a socket, or thrown through it, is caught, and any oth
 });
 
 test("help comes in steps, and never where none is wanted", () => {
-  const steps = (act: Act["do"]) => [11, 13, 23, 31].map((idle) => helpFor(idle, act));
+  const steps = (act: Act["do"]) => [4, 6, 12, 17].map((idle) => helpFor(idle, act));
   expect({ carry: steps("carry"), wait: steps("wait"), choose: steps("choose") }).toEqual({ carry: ["nothing", "wiggle", "hint", "help"], wait: ["nothing", "nothing", "hint", "hint"], choose: ["nothing", "nothing", "hint", "hint"] });
 });
 
@@ -444,9 +444,24 @@ test("somebody who does nothing is told, and then helped until it is done", () =
   }
   expect({ printed: bench.printed, log, byHand: [...quests.byHand] }).toEqual({
     printed: ["Put them away. 1 2 3", "ticked 1", "ticked 2", "ticked 3", "proud"],
-    log: ["0 thing 0", "0 They're in the way.", "0 Put them away.", "22 Put them away.", "30 thing 1", "32 thing 2", "34 over", "34 The end."],
+    log: ["0 thing 0", "0 They're in the way.", "0 Put them away.", "16 thing 1", "18 thing 2", "20 over", "20 The end."],
     byHand: [],
   });
+});
+
+test("what there is to do stirs for somebody who only looks, until it is done for them", () => {
+  const bench = new Bench();
+  bench.z = -13;
+  const job = threeThings(bench), quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [job] });
+  const { grip } = job.steps[0]!.act() as Act & { do: "carry" };
+  let [still, longest, was] = [0, 0, grip.object.matrixWorld.clone()];
+  while (quests.current?.step.id !== "thing 1" && bench.time < 60) {
+    bench.step();
+    quests.update(DT);
+    still = grip.object.matrixWorld.equals(was) ? still + DT : 0;
+    [longest, was] = [Math.max(longest, still), grip.object.matrixWorld.clone()];
+  }
+  expect({ isNeverStill: longest < 6 || longest, isDone: bench.time < 20 }).toEqual({ isNeverStill: true, isDone: true });
 });
 
 test("whoever takes hold and lets go, again and again, is helped after a minute", () => {
@@ -596,8 +611,8 @@ test("whoever only watches sees all of what comes of it, however late the slip w
     bench.step();
     quests.update(DT);
   }
-  // 17 seconds of talk, 30 until somebody helps, and 12 to watch.
-  expect(log).toEqual(["finished 59"]);
+  // 17 seconds of talk, 16 until somebody helps, and 12 to watch.
+  expect(log).toEqual(["finished 45"]);
 });
 
 test("the first thing anybody ever carries is told how, and never again", () => {
