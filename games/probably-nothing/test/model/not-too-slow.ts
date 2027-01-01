@@ -9,10 +9,10 @@ declare module "vitest" {
     usedIn: string;
   }
 }
-/** Whoever waits for longer than so many seconds stops running them. That is on a machine with four cores and nothing else to do: three workers, which wait for the last of them for a tenth of it. */
-const WAITS_FOR = 420, WORKERS = 3, AT_WORK = 0.9;
+/** Whoever waits for longer than so many seconds stops running them. That is on a machine with four processors and nothing else to do, of which they keep so many busy: 1,160 s of a processor were 344 s on the clock. */
+const WAITS_FOR = 420, BUSY = 3.3;
 /** Seconds of a processor that all checks may use together. Seconds on the clock would say how busy the machine is with somebody else's work. */
-export const MOST = Math.round(WAITS_FOR * WORKERS * AT_WORK);
+export const MOST = Math.round(WAITS_FOR * BUSY);
 /** The dearest files, for whoever has to cut. */
 const NAMED = 8;
 
