@@ -1,6 +1,8 @@
 import { expect } from "vitest";
+import { MOST_ACCELERATION, MOST_JERK } from "../../src/ride/driving.ts";
 import { STREET } from "../../src/ride/street.ts";
 import { MASK_STOP, WHERE } from "../../src/toys/where.ts";
+import { CRUISE } from "../../src/world/pace.ts";
 import { check } from "./check.ts";
 import { Player, savedAtHall } from "./story.ts";
 
@@ -43,6 +45,8 @@ check("a forgotten toy is taken and looked at, and is kept", async (game) => {
   expect({ card, stoodMeanwhile: held.wagon!.speed, unreadable, whenKept: kept.saved.toys, isStillThere: kept.things.some(({ id }) => id === "lying-sock") }).toEqual({ card: "sock", stoodMeanwhile: 0, unreadable: [], whenKept: ["sock"], isStillThere: false });
 }, { save: savedAtHall(WHERE.sock.ride, WHERE.sock.hall - 1), drawOneOf: 60 });
 
+/** Seconds that the wagon takes from its usual pace to a stand at most: it brakes as softly as `MOST_ACCELERATION` and `MOST_JERK` in src/ride/driving.ts. */
+const STANDS_AFTER = CRUISE / MOST_ACCELERATION + MOST_ACCELERATION / MOST_JERK;
 check("something is taken out of a shop window, and goes back when it has been looked at", async (game) => {
   const player = new Player(game);
   await player.start();
@@ -50,7 +54,7 @@ check("something is taken out of a shop window, and goes back when it has been l
   const { id } = passing.things.find(({ id, isInPicture }) => id.startsWith("shop-") && isInPicture)!;
   await game.press(id);
   await player.until("the tags beside what was taken", ({ buttons }) => buttons.some(({ text }) => text === "Done"));
-  const inHand = await player.look(1.5);
+  const inHand = await player.look(STANDS_AFTER);
   await game.picture("out of the shop window");
   await player.pressDrawn("Its card");
   const isItsOwn = `shop-${await player.cardInFront()}` === id;

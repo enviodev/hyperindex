@@ -3,9 +3,9 @@ import * as THREE from "three";
 import { test } from "vitest";
 import type { Ride } from "../../src/ride/ride.ts";
 import type { SaveData } from "../../src/save.ts";
-import { Picture } from "../model/eye.ts";
+import { nameOf, Picture } from "../model/eye.ts";
 import { openWorld } from "../model/world.ts";
-import { GRID, LETTERS, MOMENTS, RESTS, type ToldMoment } from "./moments.ts";
+import { GRID, LETTERS, LOOSE, MOMENTS, RESTS, type ToldMoment } from "./moments.ts";
 import { onto } from "./look-around.ts";
 
 /** Pixels of the picture that is worked out. The letters are as high as in one of 720. */
@@ -14,6 +14,18 @@ const HIGH = 360;
 const FURTHEST = 100;
 /** Its pixels around a place that count as right beside it: at an edge, either side of that is right. */
 const BESIDE = [-2, -1, 0, 1, 2];
+/** Places of each thing that hangs loose, spread over all of it that is seen. Of less than the second number nothing is told. */
+const PLACES = { most: 120, least: 30 };
+
+function looseIn(picture: Picture): ToldMoment["loose"] {
+  const all: ToldMoment["loose"] = {};
+  for (let y = 0; y < picture.height; y++) for (let x = 0; x < picture.width; x++) {
+    const seen = picture.at(x, y);
+    const name = seen && nameOf(seen.mesh);
+    if (LOOSE.some((loose) => loose === name)) (all[name!] ??= []).push({ x: ((x + 0.5) / picture.width) * 2 - 1, y: 1 - ((y + 0.5) / picture.height) * 2 });
+  }
+  return Object.fromEntries(Object.entries(all).filter(([, { length }]) => length >= PLACES.least).map(([name, places]) => [name, places.filter((_, i) => i % Math.ceil(places.length / PLACES.most) === 0)]));
+}
 
 // Run by ./looks-as-worked-out.check.ts.
 test("what the model sees at each moment", async () => {
@@ -47,6 +59,7 @@ test("what the model sees at each moment", async () => {
         const [least, most] = [Math.min(...beside), Math.max(...beside)];
         return least === Infinity ? null : ([least, Math.min(most, FURTHEST)] as const);
       }),
+      loose: looseIn(picture),
       words: [...new Set(picture.letterings.filter(({ high, share, facing }) => high * (720 / HIGH) >= LETTERS && share === 1 && facing > 0.3).map(({ text }) => text.trim()))].sort(),
     });
   }

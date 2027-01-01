@@ -76,6 +76,8 @@ export interface LookProbe {
   drawnMetres(places: readonly Spot[]): (number | null)[];
   /** Where the eye is in the world, which way it looks, and how high its picture is in degrees. */
   eye(): { at: number[]; ahead: number[]; high: number };
+  /** Draws the same moment once more without what goes by one of these names. */
+  drawWithout(names: readonly string[]): void;
   /** Waits until the graphics card is done, as a real one is before the next picture. */
   finishDrawing(): void;
 }
@@ -94,6 +96,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
   };
   const { misplacedIn, nameOf } = openMisplaced(placeNow, (picture) => window.wholeLettering(picture).map(({ text }) => text));
 
+  const hidden = new Map<THREE.Object3D, boolean>();
   let thrown: { object: THREE.Mesh; goal: THREE.Vector3; way: THREE.Vector3; past: number | null } | null = null;
 
   // ---- What is written ----
@@ -274,6 +277,20 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       return along && along * ray.ray.direction.dot(camera.getWorldDirection(new THREE.Vector3()));
     }),
     eye: () => ({ at: gfx.camera.position.toArray(), ahead: gfx.camera.getWorldDirection(new THREE.Vector3()).toArray(), high: gfx.camera.fov }),
+    drawWithout(names) {
+      for (const [mesh, wasShown] of hidden) mesh.visible = wasShown;
+      hidden.clear();
+      placeNow()!.scene.traverse((object) => {
+        if (!names.includes(object.name)) return;
+        hidden.set(object, object.visible);
+        object.visible = false;
+      });
+      // The old machines in merge shake the picture by chance, each time it is drawn.
+      const { random } = Math;
+      Math.random = () => 0.5;
+      services.gfx.render(0);
+      Math.random = random;
+    },
     finishDrawing: () => services.gfx.renderer.getContext().finish(),
     sunlit,
     halls: () => rideNow().tunnel.halls.length,

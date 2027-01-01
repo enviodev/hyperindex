@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path";
 import type { Browser, BrowserContext, CDPSession, Locator, Page } from "playwright-core";
 import { takeOverTheClock } from "./clock.ts";
+import { watchTheGraphicsCard } from "./graphics-card.ts";
 import { rememberLettering } from "./lettering.ts";
 import { measure } from "./measure.ts";
 import type { GameState, Spot, Thing } from "./probe.ts";
@@ -53,7 +54,7 @@ const isRollingPast = (id: string, wagon: { speed: number } | null): boolean => 
 /** Pixels from the middle of a thing that count as on it. */
 const ON_IT = 6;
 /** Said of a machine without a graphics card, or because a picture is being read back. No player gets to see these. */
-const ABOUT_THIS_MACHINE = /GL Driver Message|KHR_parallel_shader_compile/;
+const ABOUT_THIS_MACHINE = /GL Driver Message \(OpenGL, Performance|KHR_parallel_shader_compile/;
 
 const round = (value: number) => Math.round(value * 10) / 10;
 export const describe = ({ place, ride, hall, card }: Pick<GameState, "place" | "ride" | "hall" | "card">) => [place, ride && `ride ${ride}`, hall !== null && `hall ${hall}`, card && `card "${card}"`].filter(Boolean).join(", ");
@@ -116,6 +117,7 @@ export class WholeGame {
     game.watch(origin);
     await page.addInitScript(takeOverTheClock, { seed, startsAt: STARTS_AT });
     await page.addInitScript(rememberLettering);
+    await page.addInitScript(watchTheGraphicsCard);
     // The empty page before the first one has no storage at all.
     if (save) await page.addInitScript(({ key, save }) => {
       if (origin !== "null" && localStorage.getItem(key) === null) localStorage.setItem(key, save);
@@ -156,12 +158,7 @@ export class WholeGame {
 
   private watch(origin: string): void {
     const { page, asked, stacks } = this;
-    const report = (wrong: string) => {
-      // What breaks in every picture is told once.
-      if (this.findings.some((before) => before.wrong === wrong)) return;
-      this.log(`WRONG ${wrong}`);
-      this.findings.push({ wrong, where: this.lastSeen, second: this.lastSecond, picture: null });
-    };
+    const report = (wrong: string) => this.report(wrong);
     page.on("pageerror", (error) => report(`An error in the page: ${stacks.readable(error.stack ?? error.message)}`));
     page.on("console", (message) => {
       // Which file it was is said by the answer itself.
@@ -185,6 +182,12 @@ export class WholeGame {
     page.on("response", (response) => {
       if (response.status() >= 400) report(`A file isn't there (${response.status()}): ${response.url()}`);
     });
+  }
+  private report(wrong: string): void {
+    // What breaks in every picture is told once.
+    if (this.findings.some((before) => before.wrong === wrong)) return;
+    this.log(`WRONG ${wrong}`);
+    this.findings.push({ wrong, where: this.lastSeen, second: this.lastSecond, picture: null });
   }
   /** Of the name of something and the stack that made it: the name, and the nearest places in our own source. */
   whereMade(named: string): string {
@@ -219,10 +222,12 @@ export class WholeGame {
       await this.arrived();
       // What the page fetches as code can't be waited for in there, so not much happens between two looks at that.
       const pictures = Math.min(left, 5);
-      await this.page.evaluate(async ({ pictures, seconds, every }) => {
+      const refused = await this.page.evaluate(async ({ pictures, seconds, every }) => {
         window.wholeProbe?.drawOneOf(every);
         await window.wholeClock.step(pictures, seconds);
+        return window.wholeGraphics.refused();
       }, { pictures, seconds: this.pictureSeconds, every: drawOneOf });
+      for (const wrong of refused) this.report(wrong);
       left -= pictures;
     }
     await this.arrived();
@@ -489,10 +494,12 @@ export class WholeGame {
   /** What there is to see now, without keeping it. */
   async glimpse(path?: string): Promise<Buffer> {
     // What moved since the last drawn picture is on this one.
-    await this.page.evaluate(async (seconds) => {
+    const refused = await this.page.evaluate(async (seconds) => {
       window.wholeProbe?.drawOneOf(1);
       await window.wholeClock.step(1, seconds);
+      return window.wholeGraphics.refused();
     }, PICTURE);
+    for (const wrong of refused) this.report(wrong);
     return this.page.screenshot({ ...(path && { path }), timeout: 180_000 });
   }
   private async shoot(name: string): Promise<string> {

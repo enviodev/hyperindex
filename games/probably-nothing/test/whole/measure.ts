@@ -166,3 +166,17 @@ export async function largestPatch(picture: Buffer | string): Promise<number> {
   }
   return largest / seen.length;
 }
+
+/** Of some places, -1 to 1 on both axes with y up, the share at which two pictures of the same size differ, or right beside which they do. */
+export async function changedAt(one: Buffer, other: Buffer, places: readonly { x: number; y: number }[]): Promise<number> {
+  const [a, b] = await Promise.all([one, other].map((picture) => sharp(picture).removeAlpha().raw().toBuffer({ resolveWithObject: true })));
+  const { width, height, channels } = a!.info;
+  const differs = (x: number, y: number) => [0, 1, 2].some((channel) => Math.abs((a!.data[(y * width + x) * channels + channel] ?? 0) - (b!.data[(y * width + x) * channels + channel] ?? 0)) > SEEN_APART);
+  const beside = [-2, -1, 0, 1, 2];
+  return places.filter(({ x, y }) => {
+    const [across, down] = [Math.floor(((x + 1) / 2) * width), Math.floor(((1 - y) / 2) * height)];
+    return beside.some((right) => beside.some((below) => across + right >= 0 && across + right < width && differs(across + right, down + below)));
+  }).length / places.length;
+}
+/** Of 255, in one of the three colours. */
+const SEEN_APART = 6;
