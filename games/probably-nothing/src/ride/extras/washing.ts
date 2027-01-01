@@ -7,6 +7,8 @@ import { cord, cutOut, plain, scrap, Workbench } from "../../world/workshop.ts";
 import type { LoadExtra } from "../extras.ts";
 import { NEW_THINGS } from "../hall-book.ts";
 
+/** Its name in the book of halls. */
+const WHAT = "washing over the line";
 /** Metres: how high the string is at the walls and in its middle, and how far apart three things hang on it. */
 const STRING = { atWalls: 3.25, middle: 3.05, apart: 0.46, thick: 0.008 };
 /** Metres before the wagon at which its draught gets there. Nearer, the washing is over the picture of an upright phone, and further off nobody would see it. */
@@ -50,13 +52,13 @@ interface Line {
 /** Somebody lives here and has washed. The wagon pushes the air along before it, and everything on the string kicks its legs up. A whistle does it again. */
 export const load: LoadExtra = async (ride, look) => {
   const pieces = WASHED[look as RideId];
-  const lines: Line[] = (NEW_THINGS[look as RideId] ?? []).filter(({ what }) => what === "washing over the line").map(({ hall, into: [from, to] }) => ({ z: -hall * HALL_LENGTH - (from + to) / 2, since: null, hasSwung: false }));
+  const lines: Line[] = (NEW_THINGS[look as RideId] ?? []).filter(({ what }) => what === WHAT).map(({ hall, into: [from, to] }) => ({ z: -hall * HALL_LENGTH - (from + to) / 2, since: null, hasSwung: false }));
   if (!pieces || lines.length === 0) return null;
   const wall = ride.tunnel.style.wall;
   const string = await new Workbench("washing line").add("knit", cord([[-wall, STRING.atWalls, 0], [0, STRING.middle, 0], [wall, STRING.atWalls, 0]], STRING.thick, 16), "#f3e3c3").glue();
   const washed = await Promise.all(pieces.map(([outline, color]) => new Workbench(`washed ${outline}`).add("knit", cutOut(new THREE.Shape(OUTLINES[outline].map(([x, y]) => new THREE.Vector2(x, y))), 0.014, 0.004), color).add("paint", plain(new THREE.BoxGeometry(0.025, 0.07, 0.03)), "#e8c79a").glue()));
   const group = new THREE.Group();
-  group.name = "washing over the line";
+  group.name = WHAT;
   group.userData["extra"] = "washing";
   const crowds = [string, ...washed].map((model) => new Crowd({ parts: model.children.map((mesh) => mesh as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>) }, lines.length, false));
   group.add(...crowds.map((crowd) => crowd.group));
@@ -70,7 +72,7 @@ export const load: LoadExtra = async (ride, look) => {
       for (const line of lines.filter(isNear)) {
         const ahead = ride.z - line.z;
         if (line.since !== null) line.since += dt;
-        else if (!line.hasSwung && !isStill() && ride.speed > 0 && !ride.fast && ahead > DRAUGHT.from && ahead < DRAUGHT.to && ride.attention.asks({ kind: "washing", seconds: SWINGS.lasts })) [line.since, line.hasSwung] = [0, true];
+        else if (!line.hasSwung && !isStill() && ride.speed > 0 && !ride.fast && ahead > DRAUGHT.from && ahead < DRAUGHT.to && ride.attention.asks({ kind: "washing", id: WHAT, seconds: SWINGS.lasts })) [line.since, line.hasSwung] = [0, true];
         if (line.since !== null && line.since > SWINGS.lasts + 2 * SWINGS.apart) line.since = null;
         for (const [i, crowd] of crowds.entries()) {
           const aside = (i - 2) * STRING.apart, isString = i === 0;

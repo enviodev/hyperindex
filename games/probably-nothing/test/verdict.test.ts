@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { MachineSounds } from "../src/play/machines/machine.ts";
 import { NextBox, type Player, type Verdict, VERDICTS } from "../src/play/machines/next-box.ts";
-import { ROW } from "../src/ride/outside.ts";
+import { LEANS_IN, ROW } from "../src/ride/outside.ts";
 import { paperOnly } from "./paper-only.ts";
 
 vi.mock("../src/world/assets.ts", async (original) => ({ ...(await original<object>()), place: async () => new THREE.Group() }));
@@ -62,7 +62,7 @@ test("both can be told from each other and taken hold of, on the smallest phone,
   row.showLabels();
   run(row, 2);
   // As many degrees as a driver sees who leans in, on 844 pixels.
-  const camera = new THREE.PerspectiveCamera(34, 390 / 844);
+  const camera = new THREE.PerspectiveCamera(LEANS_IN.box.least, 390 / 844);
   camera.position.copy(EYES);
   camera.lookAt(0, 0.98, 0.35);
   camera.updateMatrixWorld();
@@ -76,7 +76,7 @@ test("both can be told from each other and taken hold of, on the smallest phone,
   const things = row.offers.filter(({ object }) => object.parent === row.group).map(({ object }) => onGlass(object));
   const isBefore = labels.some((label) => things.some((thing) => thing.right > label.left && thing.left < label.right && thing.top > label.bottom && thing.bottom < label.top));
   const [left, right] = labels as [(typeof labels)[0], (typeof labels)[0]];
-  expect({ isBefore, isLarge: labels.every((label) => label.right - label.left > 66 && label.top - label.bottom > 44), isApart: right.left - left.right > 24, isInPicture: left.left > 8 && right.right < 382 }).toEqual({ isBefore: false, isLarge: true, isApart: true, isInPicture: true });
+  expect({ isBefore, isLarge: labels.every((label) => label.right - label.left > 115 && label.top - label.bottom > 66), isApart: right.left - left.right > 24, isInPicture: left.left > 8 && right.right < 382 }).toEqual({ isBefore: false, isLarge: true, isApart: true, isInPicture: true });
 });
 
 test("what was said hangs there for good, and whoever hasn't said it can still do that", async () => {

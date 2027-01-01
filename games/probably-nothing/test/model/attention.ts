@@ -209,7 +209,7 @@ export interface Run {
   seen: number;
 }
 /** What is asked for only once and isn't built yet has no row. */
-export const thingsToMeet = (): { ride: RideId; thing: NewThing }[] => (Object.keys(NEW_THINGS) as RideId[]).flatMap((ride) => NEW_THINGS[ride].filter(({ asks, isBuilt }) => asks && isBuilt).map((thing) => ({ ride, thing })));
+export const thingsToMeet = (): { ride: RideId; thing: NewThing }[] => (Object.keys(NEW_THINGS) as RideId[]).flatMap((ride) => NEW_THINGS[ride].filter(({ asks, isBuilt, isCommon }) => asks && isBuilt && !isCommon).map((thing) => ({ ride, thing })));
 export const neededRuns = ({ what }: Pick<NewThing, "what">): number => (what.endsWith("in the dust") ? MET.runs.dust : MET.runs.usual);
 /** Null: it is met. Otherwise in how many runs it was, and by whom it wasn't. */
 export function missedBy(thing: Pick<NewThing, "what">, runs: readonly Run[]): string | null {

@@ -82,6 +82,8 @@ export interface NewThing extends Pick<Entry, "hall" | "side" | "into" | "x" | "
   asks?: true;
   isBuilt?: true;
   isLight?: true;
+  /** It comes on ride after ride, so nobody has to meet each of them. */
+  isCommon?: true;
   /** The print that hangs there already is a part of it. */
   withPrint?: true;
   /** Where the wagon may be when it begins, in halls from the start: at the first moment there at which nobody speaks and all of it will be seen. On a phone that is hardly longer than a moment. */
@@ -105,7 +107,7 @@ const DUST = 0.95;
 const dust = (hall: number, side: -1 | 1, what: string, { x, y, into }: Record<"x" | "y" | "into", number>) => ({ what: `${what} in the dust`, hall, side, into: around(into, DUST / 2), x: around(x, DUST / 2), y: around(y, DUST / 2), needs: "spot", asks: true, isLight: true }) satisfies NewThing;
 
 /** On a string from wall to wall, so high that nobody on the wagon touches it. */
-const washing = (hall: number, into: number) => ({ what: "washing over the line", hall, side: 0, into: around(into, 0.25), x: [-1.2, 1.2], y: [2.3, 3.3], needs: "spot", asks: true, isBuilt: true }) satisfies NewThing;
+const washing = (hall: number, into: number) => ({ what: "washing over the line", hall, side: 0, into: around(into, 0.25), x: [-1.2, 1.2], y: [2.3, 3.3], needs: "spot", asks: true, isBuilt: true, isCommon: true }) satisfies NewThing;
 
 /** At most one in a hall, none where there is a job to do, and none where it is sad. In the first hall of a ride it stands past 7 m, for the first line is said there. Whoever wants another place changes it here first, and test/hall-book.test.ts says whether it is free. */
 export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
@@ -252,7 +254,7 @@ function withoutToys(look: RideId, tale: Tale | undefined): readonly Entry[] {
   }
   const lies = ENVELOPE_AT[look];
   if (lies) book.push(entry({ owner: "Ines's envelope", kind: "envelope", hall: ENVELOPES[look as keyof typeof ENVELOPES]!.hall, side: lies.side, into: around(bayZ(lies.bay), 0.35), x: [SHELF_X - 0.35, SHELF_X + 0.2], y: [1.2, 1.8], needs: "spot" }));
-  for (const { what, begins: _begins, withPrint: _withPrint, ...place } of NEW_THINGS[look]) book.push({ owner: what, kind: "newThing", needs: "side", asks: false, isLight: false, isBuilt: false, ...place });
+  for (const { what, begins: _begins, withPrint: _withPrint, isCommon: _isCommon, ...place } of NEW_THINGS[look]) book.push({ owner: what, kind: "newThing", needs: "side", asks: false, isLight: false, isBuilt: false, ...place });
   return inOrder(book);
 }
 const tempting = (owner: string, hall: number, into: number): Entry => entry({ owner, kind: "temptation", hall, side: 1, into: around(into, TEMPTS.before, TEMPTS_LONGER[owner] ?? TEMPTS.after), x: TEMPTS.x, y: TEMPTS.y });

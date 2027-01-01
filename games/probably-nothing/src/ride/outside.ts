@@ -87,8 +87,8 @@ const LOOKS_AT: Partial<Record<Subject, (isUpright: boolean) => readonly [x: num
   cards: (isUpright) => [isUpright ? -3.7 : -2.2, 2.3, -18.8],
   box: () => [ROW.x, 0.98, ROW.z + 0.35],
 };
-/** What has small writing on it, or is small to take hold of, by how many degrees to each side of its middle the driver leans in to see. No less than `least` from top to bottom, or the paper with what to do is gone. */
-const LEANS_IN = { stool: 10.2, box: 7.5, least: 34 } as const;
+/** What has small writing on it, or is small to take hold of, by how many degrees to each side of its middle the driver leans in to see. No less than `least` from top to bottom: at the stool, or the paper with what to do is gone, and before the box, or the labels are. */
+export const LEANS_IN = { stool: { aside: 10.2, least: 34 }, box: { aside: 7.5, least: 27 } } as const;
 /** How much of the lamp has to be on a box. */
 const ON_BOX = 0.12;
 /** Seconds that the giant's film goes on in one go at most. More was skipped. */
@@ -326,7 +326,8 @@ export class Outside implements Ending {
   private seesUpClose({ camera }: Ride): number | null {
     const { looksAt } = DEN_BEATS[this.beat];
     if (looksAt !== "stool" && looksAt !== "box") return null;
-    return Math.max(LEANS_IN.least, THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(LEANS_IN[looksAt])) / camera.aspect)) * 2);
+    const { aside, least } = LEANS_IN[looksAt];
+    return Math.max(least, THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(aside)) / camera.aspect)) * 2);
   }
   /** The lamp of the den, until the roof opens. From then on it is day. */
   private light(ride: Ride, inside: number, dt: number): void {
