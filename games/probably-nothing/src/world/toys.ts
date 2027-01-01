@@ -567,14 +567,30 @@ function paperCloud(): THREE.BufferGeometry {
   return merged([metreUv(new THREE.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: false }), 2), painted(new THREE.CylinderGeometry(0.006, 0.006, 1.4, 4).translate(0, 1.1, 0.015), "#fff4e0")]);
 }
 /** A long strip of floor, one hall of it, that has been walked on. */
-function floorStrip(width: number, metres: number, wrinkle: number, thick = 0): THREE.BufferGeometry {
+/** What lies on the ground, in metres: how wide it is, how much of it one picture covers, and how high it is, in its waves and between them. */
+const FLOORS = {
+  floor: { width: 15, metres: 5, wrinkle: 0, thick: 0 },
+  rug: { width: 5.9, metres: 3.2, wrinkle: 0.05, thick: 0.03 },
+  feltFloor: { width: 8, metres: 2.6, wrinkle: 0.09, thick: 0.03 },
+  paperFloor: { width: 12, metres: 3, wrinkle: 0.04, thick: 0.01 },
+  runner: { width: 3.3, metres: 2.6, wrinkle: 0.05, thick: 0.02 },
+  denimRunner: { width: 3.6, metres: 2.6, wrinkle: 0.06, thick: 0.02 },
+} as const;
+export type FloorId = keyof typeof FLOORS;
+/** How high one is, so far beside the middle of the line and into its hall. */
+export function floorHeight(id: FloorId, x: number, into: number): number {
+  const { width, wrinkle, thick } = FLOORS[id];
+  const isEdge = Math.abs(x) > width / 2 - 0.01;
+  const wave = Math.sin((-into / HALL_LENGTH) * Math.PI * 6 + x) * Math.sin((-into / HALL_LENGTH) * Math.PI * 2 + x * 2.1);
+  return isEdge ? -0.02 : thick + wrinkle * Math.max(0, wave);
+}
+function floorStrip(id: FloorId): THREE.BufferGeometry {
+  const { width, metres } = FLOORS[id];
   const geometry = new THREE.PlaneGeometry(width, HALL_LENGTH, 14, 26).rotateX(-Math.PI / 2).translate(0, 0, -HALL_LENGTH / 2);
   const [position, uv] = [geometry.getAttribute("position"), geometry.getAttribute("uv")];
   for (let i = 0; i < position.count; i++) {
     const [x, z] = [position.getX(i), position.getZ(i)];
-    const edge = Math.abs(x) > width / 2 - 0.01;
-    const wave = Math.sin((z / HALL_LENGTH) * Math.PI * 6 + x) * Math.sin((z / HALL_LENGTH) * Math.PI * 2 + x * 2.1);
-    position.setY(i, edge ? -0.02 : thick + wrinkle * Math.max(0, wave));
+    position.setY(i, floorHeight(id, x, -z));
     uv.setXY(i, x / metres, z / metres);
   }
   geometry.computeVertexNormals();
@@ -720,12 +736,12 @@ const PARTS = {
   paperBall: shaded("paper", () => metreUv(lump(0.24, 2, 0.12, 4), 1)),
   drift: flat("paper", () => metreUv(new THREE.SphereGeometry(1, 18, 8, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.22, 0.8), 1.5)),
   // Floors
-  floor: flat("oak", () => floorStrip(15, 5, 0)),
-  rug: flat("rug", () => floorStrip(5.9, 3.2, 0.05, 0.03)),
-  feltFloor: flat("felt", () => floorStrip(8, 2.6, 0.09, 0.03)),
-  paperFloor: flat("paper", () => floorStrip(12, 3, 0.04, 0.01)),
-  runner: flat("gingham", () => floorStrip(3.3, 2.6, 0.05, 0.02)),
-  denimRunner: flat("denim", () => floorStrip(3.6, 2.6, 0.06, 0.02)),
+  floor: flat("oak", () => floorStrip("floor")),
+  rug: flat("rug", () => floorStrip("rug")),
+  feltFloor: flat("felt", () => floorStrip("feltFloor")),
+  paperFloor: flat("paper", () => floorStrip("paperFloor")),
+  runner: flat("gingham", () => floorStrip("runner")),
+  denimRunner: flat("denim", () => floorStrip("denimRunner")),
   // Toys and lost things
   pencil: flat("gloss", () => pencil(8.4, 0.15)),
   shortPencil: shaded("gloss", () => pencil(3.2, 0.11)),

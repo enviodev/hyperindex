@@ -8,7 +8,7 @@ import { type Bay, bayZ, floorFrom, type HallPlan, isAmong, SHELF_TOPS, SHELF_X 
 import type { Sunbeams } from "./sunbeams.ts";
 import { BOOK_TITLES, type Decal, type PriceSign, decalShape, isOnlyInk } from "./prints.ts";
 import { FROM_GRANDAD, type Hanging, type Hangings, HANGS } from "./what-hangs.ts";
-import { ARCH, KNIT, KNIT_HOLES, type MaterialId, type PartId, ROOF_HOLE, RULER_THICK, SHELF_DEEP, SHELF_THICK, shelfSag, STRING, TRACK } from "./toys.ts";
+import { ARCH, floorHeight, type FloorId, KNIT, KNIT_HOLES, type MaterialId, type PartId, ROOF_HOLE, RULER_THICK, SHELF_DEEP, SHELF_THICK, shelfSag, STRING, TRACK } from "./toys.ts";
 import { yearOf } from "./year.ts";
 
 // Fourteen places the same railway has been built through, out of whatever was in reach.
@@ -185,7 +185,13 @@ function countHoles(hall: HallPlan, roof: number): number {
 /** Dark cloth, and never black: whoever looks into a gap sees that the wall has a back. */
 const OUTSIDE_THE_WALL = "#b98474";
 
-const layFloor = (part: PartId, color: string | ((hall: HallPlan) => THREE.ColorRepresentation) = "#fff", y = 0): Build => (hall) => hall.put(part, 0, y, 0, { color: typeof color === "string" ? color : color(hall) });
+/** What is laid on the ground, one over the other. */
+interface Layer {
+  part: FloorId;
+  color: string | ((hall: HallPlan) => THREE.ColorRepresentation);
+  y: number;
+}
+const layFloor = (part: FloorId, color: Layer["color"] = "#fff", y = 0): Layer => ({ part, color, y });
 /** Wooden track, not quite pushed together. */
 const woodenTrack = (...colors: readonly string[]): Build => (hall) => {
   const { random, damage } = hall;
@@ -813,9 +819,11 @@ export interface Style {
   keptBays: (hall: number, isAnotherStory?: boolean) => readonly Bay[];
   /** What light looks like after the walls and the floor have had it. */
   bounce: { walls: string; floor: string };
+  /** How high the floor is, so far beside the middle of the line and into a hall. */
+  floorAt: (x: number, into: number) => number;
 }
 interface Place extends Pick<Style, "lamp" | "brightness" | "strings" | "damage" | "bounce">, Partial<Pick<Style, "wall" | "isRound" | "beams" | "doorAt" | "entranceDepth" | "dateSide" | "things" | "clearBays" | "quietFrom">> {
-  floor: readonly Build[];
+  floor: readonly Layer[];
   track: Build;
   /** What is in one hall and no other, by its number. */
   planted?: Readonly<Record<number, Build>>;
@@ -845,6 +853,7 @@ function place({ floor, track, planted, hangs, fromGrandad, leaning, events, she
     clearBays: [],
     quietFrom: Infinity,
     ...rest,
+    floorAt: (x, into) => Math.max(...floor.map(({ part, y }) => y + floorHeight(part, x, into))),
     keptBays: (hall, isAnotherStory = false) => {
       const hanging = hangs?.[hall] ?? (isAnotherStory ? undefined : fromGrandad?.[hall]);
       if (hanging) return hanging.isSpokenOf ? [hanging, { side: hanging.side, bay: hanging.bay - 1 }] : [hanging];
@@ -857,7 +866,7 @@ function place({ floor, track, planted, hangs, fromGrandad, leaning, events, she
     build: (hall) => {
       const { open, along, data } = hall.site;
       hall.lean = leaning?.(along) ?? 0;
-      for (const lay of floor) lay(hall);
+      for (const { part, color, y } of floor) hall.put(part, 0, y, 0, { color: typeof color === "string" ? color : color(hall) });
       track(hall);
       if (!open) {
         const { index, kept } = hall.site;
