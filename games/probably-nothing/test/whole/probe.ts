@@ -17,6 +17,7 @@ import { MaskStop } from "../../src/toys/mask-stop.ts";
 import { type PaperTag, PaperTags } from "../../src/toys/paper-tags.ts";
 import { line } from "../../src/world/line.ts";
 import { yearOf } from "../../src/world/year.ts";
+import { whereTheyAreNow } from "../shared/misplaced.ts";
 import { openLooks } from "./look-probe.ts";
 
 /** Metres ahead at which a scene can be made out. */
@@ -433,6 +434,7 @@ export function openProbe(game: unknown, services: Services): void {
       // On a ride things stand where they were made, and only the picture is bent: so look with the eye that is there, too.
       ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), place instanceof Ride ? place.camera : gfx.camera);
       const isShown = (object: THREE.Object3D): boolean => object.visible && (!object.parent || isShown(object.parent));
+      whereTheyAreNow([place.scene]);
       const hit = ray.intersectObject(place.scene, true).find(({ object }) => isShown(object));
       if (!hit) return null;
       const names: string[] = [];

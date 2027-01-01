@@ -8,17 +8,16 @@ import type { LoadExtra } from "../extras.ts";
  * like a lamp in a hall and no more. Whatever can be made out without one isn't here. test/light/stage-light.test.ts works them out again.
  */
 export const STAGE_LEVELS: Partial<Record<RideId, Partial<Record<`${number} ${"left" | "right"}`, number>>>> = {
-  genesis: { "1 right": 2.5 },
   dao: { "2 right": 3.5, "7 right": 6 },
   kitties: { "2 right": 6, "7 right": 6 },
   defi: { "6 left": 6, "6 right": 4.5, "8 left": 6, "8 right": 6 },
   jpegs: { "1 right": 3.5, "2 right": 4.5, "7 right": 4.5, "8 right": 4.5 },
   peg: { "1 right": 3.5, "3 right": 4.5, "7 right": 6 },
   merge: { "2 right": 3, "7 left": 5, "8 left": 4.5 },
-  halt: { "1 right": 6, "2 left": 4.5, "4 left": 6, "7 left": 2.5 },
+  halt: { "1 right": 6, "2 left": 4.5, "4 left": 6 },
   weekend: { "1 right": 5.5 },
   letters: { "6 right": 4 },
-  head: { "5 left": 4, "9 right": 4 },
+  head: { "5 left": 3.5, "9 right": 4 },
   // It is still night, and it may stay that.
   locks: { "2 left": 1.5, "6 left": 1 },
   morning: { "4 left": 2 },

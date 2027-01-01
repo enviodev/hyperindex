@@ -6,7 +6,7 @@ import { TAG } from "../world/hall-plan.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import { line } from "../world/line.ts";
 import { tagOf } from "../world/tag-label.ts";
-import { bayZ, type ThingRecord } from "../world/tunnel.ts";
+import { bayZ, NOTE, type ThingRecord } from "../world/tunnel.ts";
 import type { Gap } from "../world/daylight.ts";
 import { looksStraightAt } from "./looked-at.ts";
 import { PlainSight } from "./plain-sight.ts";
@@ -29,8 +29,8 @@ const LOOKS_OUT_WITHIN = 14;
 const BESIDE_FINGER = 0.1;
 /** Halves of the picture that a finger goes before it is on something else. */
 const SLIDES_OFF = 0.14;
-/** The middle of a note beside the line, and how near to the middle of a tag a pointer is on it. */
-const NOTE = { x: 1.8, y: 1.7, radius: 0.65 };
+/** The middle of what a note says, and how near to the middle of a tag a pointer is on it. */
+const NOTE_READ = { y: 1.7, radius: 0.65 };
 const TAG_RADIUS = 0.16;
 /** On a short line the first hall may be an empty box, with nothing in it to learn on. */
 const HALLS_OF_LESSON = 3;
@@ -194,7 +194,7 @@ export class ByLamp {
   *readables(): Generator<Readable> {
     const { hallIndex, tunnel, z } = this.ride;
     for (let hall = hallIndex; hall <= hallIndex + 1; hall++) {
-      if (tunnel.halls[hall]) for (const { side, bay } of tunnel.notesIn(hall)) yield { id: `note ${hall} ${side} ${bay}`, at: new THREE.Vector3(side * NOTE.x, NOTE.y, -hall * HALL_LENGTH - bayZ(bay)), radius: NOTE.radius };
+      if (tunnel.halls[hall]) for (const { side, bay } of tunnel.notesIn(hall)) yield { id: `note ${hall} ${side} ${bay}`, at: new THREE.Vector3(side * NOTE.x, NOTE_READ.y, -hall * HALL_LENGTH - bayZ(bay)), radius: NOTE_READ.radius };
     }
     for (const { tag } of this.targets()) yield this.readableOf(tag);
     const { gap } = this.aimedAt;

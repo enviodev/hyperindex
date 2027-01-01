@@ -9,7 +9,7 @@ import { OUTSIDE_FRAGMENT, SHAFT_FRAGMENT, SUNLIGHT_FRAGMENT } from "../src/worl
 import { litByHalls } from "../src/world/hall-light.ts";
 import { line, LINE_GLSL, lineUniforms } from "../src/world/line.ts";
 import { Picture, readShader } from "./light/run-shader.ts";
-import { comparedApart, type Defines, type Finished, finishedText, type LampCounts, mostReads, readFinished, type Reads, sourceOf, sumOf } from "./light/shader-costs.ts";
+import { comparedApart, type Defines, type Finished, finishedText, type LampCounts, mostReads, readFinished, type Reads, sourceOf, sumOf, takenForTwoThings } from "./light/shader-costs.ts";
 import { openWorld, SCREENS } from "./model/world.ts";
 
 // Most of what a phone does for a picture is done for each of its dots, and most of that is waiting for textures. Here every shader has a price: the most
@@ -30,6 +30,8 @@ interface Read {
   isLitByHalls: boolean;
 }
 const materials: Read[] = [];
+/** By the name of the thing. */
+const refused = new Set<string>();
 /** The furthest that the shaders are from what the game itself says about the line. */
 const off: Record<string, { shader: number; back: number }> = {};
 /** The table of the line, as a card reads it. */
@@ -74,7 +76,8 @@ beforeAll(async () => {
     for (const root of [ride.scene, ...(ride.sights as unknown as readonly { group: THREE.Group }[]).map(({ group }) => group)]) root.traverse((mesh) => {
       if (!(mesh instanceof THREE.Mesh || mesh instanceof THREE.Points || mesh instanceof THREE.Line)) return;
       for (const material of materialsOf(mesh)) {
-        const { text, defines, isOurs } = sourceOf(material), key = text + JSON.stringify(defines);
+        const source = sourceOf(material), { text, defines, isOurs } = source, key = text + JSON.stringify(defines);
+        for (const wrong of takenForTwoThings(source)) refused.add(`${nameOf(mesh)}: ${wrong}`);
         if (seen.has(key)) continue;
         seen.add(key);
         materials.push({ name: nameOf(mesh), finished: readFinished(finishedText(text, defines, isOurs ? {} : LAMPS)), isLitByHalls: text.includes("uHalls") });
@@ -92,6 +95,9 @@ const lit = (change: (text: string) => string = (text) => text): Finished => {
 };
 const ofHalls = (reads: Reads): { halls: number; line: number } => ({ halls: sumOf(reads, (texture) => OF_HALLS.test(texture)), line: reads["uLine"] ?? 0 });
 
+test("the two halves of every shader mean the same by the same name, or a graphics card refuses it", () => {
+  expect([...refused]).toEqual([]);
+});
 test("the light of the halls takes twenty reads a dot, and two of them say how the line lies", () => {
   const tooDear = materials.filter(({ isLitByHalls }) => isLitByHalls).map(({ name, finished }) => ({ name, ...ofHalls(mostReads(finished, { never: IN_A_HALL })) })).filter(({ halls, line }) => halls > 20 || line > 2);
   expect({ many: materials.length > 40, tooDear }).toEqual({ many: true, tooDear: [] });

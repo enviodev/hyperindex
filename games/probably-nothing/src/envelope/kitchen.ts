@@ -172,6 +172,8 @@ export class Kitchen implements Ending {
 }
 
 const PAPER = { wide: 1.02, high: 0.98 };
+/** On a phone held upright: how much of the picture's width it takes, and where its upper edge is, from 0 for the middle to 1 for the top. */
+const NARROW = { wide: 0.86, top: 0.42 };
 /** Everything that has happened to the envelope, held up before the kitchen, and two tags to go on with. */
 class Notebook {
   readonly chosen: Promise<"again" | "whole">;
@@ -212,8 +214,11 @@ class Notebook {
     const { ride, group } = this;
     this.since += dt;
     const t = smoothstep(0, 0.8, this.since);
-    // Beside the kitchen, or before it where there is no room beside it.
-    group.position.set(ride.isNarrow ? 0 : 1.3, (ride.isNarrow ? 2.3 : 1.82) - (1 - t) * 1.9, ride.z - (ride.isNarrow ? 2.5 : 2.3));
+    // Beside the kitchen, or before it where there is no room beside it: then it is as wide as the picture, for a finger, and under what is being said.
+    if (ride.isNarrow) {
+      const { fov, aspect, position } = ride.camera, up = Math.tan(THREE.MathUtils.degToRad(fov) / 2), near = PAPER.wide / (2 * NARROW.wide * up * aspect);
+      group.position.set(0, position.y + near * up * NARROW.top - PAPER.high / 2 - (1 - t) * 1.9, position.z - near);
+    } else group.position.set(1.3, 1.82 - (1 - t) * 1.9, ride.z - 2.3);
     group.rotation.y = ride.isNarrow ? 0 : -0.4;
     for (const grip of this.grips) grip.enabled = t === 1;
     ride.hands.breathing = t === 1 ? [this.grips[0]!] : [];

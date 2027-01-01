@@ -5,9 +5,10 @@ import { Market } from "../src/ride/rooms/market.ts";
 import type { People } from "../src/ride/rooms/people.ts";
 import type { RoomHost } from "../src/ride/rooms/room.ts";
 import { ENVELOPE_RIDES, EnvelopeStory } from "../src/envelope/chapters.ts";
+import { HATCH } from "../src/ride/sights/counter.ts";
 import { RIDES } from "../src/together/rides.ts";
 import { notOwed, type Shown, scenesOf, seconds, troupeOf } from "./scenes-at-moments.ts";
-import { depth, shareOutside, type Solid, solidOf } from "./solid.ts";
+import { depth, depthAt, eachPoint, shareOutside, type Solid, solidOf } from "./solid.ts";
 
 /** Metres of a thing in a duck, or of a duck in a thing, that nobody sees. */
 const ALLOWED = 0.04;
@@ -51,6 +52,30 @@ function wrongIn(scene: Shown): { scene: Shown; says: string }[] {
 }
 test.each(RIDES)("%s: nothing is inside of a duck, unless its scene says why", async (look) => {
   expect(notOwed("ducks", look, (await scenesOf(look)).flatMap(wrongIn))).toEqual([]);
+}, 60_000);
+/** The front of a hatch: so far before its back, and what is under the shelf is wall. */
+const FRONT = { face: 0.2, under: HATCH.hole.bottom - 0.07 };
+/** Metres that whoever stands behind a hatch comes out through the wall under it. Those who stand before it have their middle there. */
+function throughTheFront(scene: Shown): { scene: Shown; says: string }[] {
+  const worst = new Map<string, number>();
+  for (const second of seconds()) {
+    scene.goTo(second);
+    const shop = (scene.sight as unknown as { parts: Record<string, THREE.Object3D> }).parts["shop"]!;
+    const front = solidOf(shop)!;
+    for (const duck of scene.ducks()) {
+      if (shop.worldToLocal(duck.box.getCenter(new THREE.Vector3())).z > FRONT.face) continue;
+      eachPoint(duck, (at) => {
+        const { x, y, z } = shop.worldToLocal(at.clone());
+        if (y < FRONT.under && z > FRONT.face && Math.abs(x) < HATCH.wide / 2 && depthAt(front, at) <= 0) worst.set(duck.name, Math.max(z - FRONT.face, worst.get(duck.name) ?? 0));
+      });
+    }
+  }
+  return [...worst].filter(([, metres]) => metres > 0).map(([name, metres]) => ({ scene, says: `${name} comes ${metres.toFixed(2)} m out of the wall under the hatch` }));
+}
+test("whoever stands in a hatch stands behind its wall", async () => {
+  const wrong: string[] = [];
+  for (const look of RIDES) wrong.push(...notOwed("ducks", look, (await scenesOf(look)).filter(({ touches }) => /in the hatch/.test(touches["shop"] ?? "")).flatMap(throughTheFront)));
+  expect(wrong).toEqual([]);
 }, 60_000);
 test("nor in the scenes that only the tale of the envelope has", async () => {
   const story = new EnvelopeStory();

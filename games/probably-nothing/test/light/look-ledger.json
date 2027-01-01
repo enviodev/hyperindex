@@ -40,7 +40,7 @@
         }
       },
       "scenes": {
-        "1, right": { "unlit": 26.5, "lit": 38.3 },
+        "1, right": { "unlit": 26.8, "lit": 38.6 },
         "2, left": { "unlit": 32, "lit": 41.7 },
         "3, right": { "unlit": 33.5, "lit": 41.9 },
         "6, right": { "unlit": 33.6, "lit": 42.5 }
@@ -136,8 +136,8 @@
       },
       "scenes": {
         "1, right": { "unlit": 30, "lit": 40.8 },
-        "2, right": { "unlit": 24.7, "lit": 32.9 },
-        "7, right": { "unlit": 23.3, "lit": 30.4 }
+        "2, right": { "unlit": 24.8, "lit": 33 },
+        "7, right": { "unlit": 23.5, "lit": 30.6 }
       }
     },
     "defi": {
@@ -230,7 +230,7 @@
         "2, right": { "unlit": 28.3, "lit": 40.5 },
         "7, left": { "unlit": 30.8, "lit": 40.4 },
         "8, right": { "unlit": 33.1, "lit": 45 },
-        "1, left": { "unlit": 27.3, "lit": 41.3 },
+        "1, left": { "unlit": 27.8, "lit": 41.9 },
         "7, right": { "unlit": 29.6, "lit": 41.1 }
       }
     },
@@ -367,10 +367,10 @@
         }
       },
       "scenes": {
-        "1, right": { "unlit": 24.6, "lit": 38.3 },
-        "2, left": { "unlit": 27.6, "lit": 42.5 },
-        "4, left": { "unlit": 27.4, "lit": 39.4 },
-        "7, left": { "unlit": 28.9, "lit": 41.6 }
+        "1, right": { "unlit": 24.3, "lit": 37.9 },
+        "2, left": { "unlit": 28, "lit": 43.1 },
+        "4, left": { "unlit": 27.7, "lit": 39.8 },
+        "7, left": { "unlit": 29.3, "lit": 42.2 }
       }
     },
     "weekend": {
@@ -461,7 +461,7 @@
       "scenes": {
         "1, left": { "unlit": 30.3, "lit": 49.6 },
         "2, right": { "unlit": 36.2, "lit": 50.8 },
-        "6, right": { "unlit": 25.6, "lit": 38.9 },
+        "6, right": { "unlit": 25.7, "lit": 39.1 },
         "7, left": { "unlit": 34.7, "lit": 50.7 }
       }
     },
@@ -505,10 +505,10 @@
         }
       },
       "scenes": {
-        "5, right": { "unlit": 26.3, "lit": 45.1 },
+        "5, right": { "unlit": 26.9, "lit": 45.9 },
         "9, left": { "unlit": 33.5, "lit": 51.9 },
         "10, left": { "unlit": 34.3, "lit": 49.6 },
-        "5, left": { "unlit": 24.7, "lit": 41 },
+        "5, left": { "unlit": 25, "lit": 41.3 },
         "9, right": { "unlit": 26.3, "lit": 43.1 }
       }
     },

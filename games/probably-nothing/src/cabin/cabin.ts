@@ -511,7 +511,8 @@ export class Cabin implements Place {
     };
     this.hands.add(this.biscuits);
 
-    set(furniture.lamp, 0.63, DESK, -1.24, -0.35);
+    // In the dark somebody has turned it aside: it would hang before the list on the wall.
+    set(furniture.lamp, 0.63, DESK, -1.24, state.mood === "dark" ? 0.3 : -0.35);
     this.deskLight.position.copy(LAMP.from);
     this.deskLight.target.position.copy(LAMP.to);
     this.deskLight.castShadow = true;

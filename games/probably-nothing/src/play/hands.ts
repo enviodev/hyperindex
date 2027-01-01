@@ -418,6 +418,15 @@ export class Hands {
     if (grip?.verb === "pull") this.motions.push({ kind: "pull", grip, goal: this.pulledFrom, rate: 3 });
   }
 
+  /** Lets go of everything for as long as nobody calls `update`. What has just been pressed would stay pressed in until then. */
+  rest(): void {
+    this.letGo();
+    for (const [grip, state] of this.states) {
+      this.takeOff(grip, state);
+      state.dipLeft = state.wiggleLeft = 0;
+    }
+  }
+
   // ---- Every frame ----
 
   /**

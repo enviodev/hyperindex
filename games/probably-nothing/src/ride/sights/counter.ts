@@ -4,6 +4,8 @@ import { cutTorus } from "./shapes.ts";
 
 /** Of the front with the hatch in it: how large it is, and where the hole is. */
 export const HATCH = { wide: 1.7, high: 2.3, hole: { wide: 1.12, high: 0.82, bottom: 0.92 } };
+/** Metres that the hatch is closed in under its shelf: as low as somebody behind it reaches. */
+const UNDER_SHELF = 0.36;
 export interface CounterLook {
   wall: string;
   trim: string;
@@ -19,6 +21,8 @@ export async function counter({ wall, trim, sign }: CounterLook): Promise<THREE.
   front.holes.push(new THREE.Path().moveTo(-x, bottom).lineTo(-x, bottom + hole.high).lineTo(x, bottom + hole.high).lineTo(x, bottom).closePath() as THREE.Path);
   bench.add("felt", cutOut(front, 0.12, 0.02).translate(0, high / 2, 0.08), wall).add("felt", put(board(wide - 0.1, high - 0.1, 0.05, 0.01), 0, high / 2, 0.03), "#584a72");
   bench.add("gloss", put(board(hole.wide + 0.26, 0.08, 0.34, 0.03), 0, hole.bottom - 0.03, 0.3), "#fff0d8");
+  // Under the shelf it is closed: whoever stands in the hatch is rounder than the wall is thick.
+  bench.add("felt", put(board(hole.wide + 0.1, UNDER_SHELF, 0.28, 0.03), 0, hole.bottom - 0.05 - UNDER_SHELF / 2, 0.31), wall);
   for (const side of [-1, 1]) bench.add("gloss", put(board(0.07, hole.high, 0.09, 0.02), side * (x + 0.02), hole.bottom + hole.high / 2, 0.2), "#fff0d8");
   // Stripes, with round ends that hang down.
   const stripes = 6;
